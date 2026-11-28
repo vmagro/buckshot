@@ -23,18 +23,34 @@ def _proto_sources_manifest_impl(ctx):
     ctx.actions.write(manifest, "\n".join(lines) + "\n")
     return manifest
 
-# Shared codegen action: emit a single self-contained lib.rs so the
-# consuming rust_library only needs one source artifact (no
-# directory-as-source dance), plus the protoc FileDescriptorSet the lib was
-# compiled from. The rust and tonic codegens differ only in the codegen
-# binary plus the tonic `--client` flag. Each language writes into its own
-# output directory so one rule can host both actions.
-def _run_codegen(ctx, codegen, category, identifier, client, outdir, info):
-    lib_rs = ctx.actions.declare_output(outdir + "/lib.rs")
-    descriptors = ctx.actions.declare_output(outdir + "/descriptors.bin")
+# Shared source closure: a target's own sources plus every transitive
+# dep's sources. Both the codegen runner (to resolve imports) and the
+# aggregating library (to re-export the closure) build it from the same
+# inputs.
+def _proto_srcs_tset(ctx, deps):
+    return ctx.actions.tset(
+        _ProtoSrcs,
+        children = [d[ProtobufLibraryInfo].transitive_srcs for d in deps],
+        value = struct(srcs = ctx.attrs.srcs),
+    )
+
+# First-pass codegen runner: compile `srcs` with the codegen binary into a
+# single self-contained lib.rs (so the consuming rust_library only needs one
+# source artifact, no directory-as-source dance) plus the protoc
+# FileDescriptorSet the lib was compiled from. Instantiated hidden
+# (`visibility = []`) by the macro as `:<name>__<lang>_codegen`; the
+# top-level `:<name>` target depends on it and re-exports both outputs as
+# `:<name>[<lang>-codegen]` sub-targets.
+def _protobuf_codegen_impl(ctx):
+    lib_rs = ctx.actions.declare_output("lib.rs")
+    descriptors = ctx.actions.declare_output("descriptors.bin")
+    info = ProtobufLibraryInfo(
+        srcs = ctx.attrs.srcs,
+        transitive_srcs = _proto_srcs_tset(ctx, ctx.attrs.deps),
+    )
 
     cmd = cmd_args(
-        codegen[RunInfo],
+        ctx.attrs._codegen[RunInfo],
         cmd_args(ctx.attrs._protoc[DefaultInfo].default_outputs[0], format = "--protoc={}"),
     )
     cmd.add(cmd_args(lib_rs.as_output(), format = "--out={}"))
@@ -42,7 +58,7 @@ def _run_codegen(ctx, codegen, category, identifier, client, outdir, info):
 
     for proto_path, rust_path in ctx.attrs.extern_paths.items():
         cmd.add(cmd_args("--extern-path={}={}".format(proto_path, rust_path)))
-    if client:
+    if ctx.attrs.client:
         cmd.add(cmd_args("--client"))
 
     # Direct sources are compiled; the whole transitive source closure rides
@@ -59,43 +75,50 @@ def _run_codegen(ctx, codegen, category, identifier, client, outdir, info):
 
     ctx.actions.run(
         cmd,
-        category = category,
-        identifier = ctx.label.name + "-" + identifier,
+        category = ctx.attrs.category,
+        identifier = ctx.label.name,
     )
-    return (lib_rs, descriptors)
+    return [
+        DefaultInfo(default_output = lib_rs),
+        ProtobufCodegenInfo(descriptors = descriptors),
+    ]
+
+_protobuf_codegen = rule(
+    attrs = {
+        "category": attrs.string(),
+        "client": attrs.bool(default = False),
+        "deps": attrs.list(attrs.dep(providers = [ProtobufLibraryInfo]), default = []),
+        "extern_paths": attrs.dict(attrs.string(), attrs.string(), default = {}),
+        "srcs": attrs.list(attrs.source()),
+        "_codegen": attrs.exec_dep(),
+        "_protoc": attrs.exec_dep(default = "buckshot//protobuf/protoc:protoc"),
+    },
+    impl = _protobuf_codegen_impl,
+)
 
 def _protobuf_library_impl(ctx):
     manifest = _proto_sources_manifest_impl(ctx)
 
-    srcs_tset = ctx.actions.tset(
-        _ProtoSrcs,
-        children = [d[ProtobufLibraryInfo].transitive_srcs for d in ctx.attrs.deps],
-        value = struct(srcs = ctx.attrs.srcs),
-    )
     info = ProtobufLibraryInfo(
         srcs = ctx.attrs.srcs,
-        transitive_srcs = srcs_tset,
+        transitive_srcs = _proto_srcs_tset(ctx, ctx.attrs.deps),
     )
 
-    # The codegen actions live on this target (one per enabled language)
-    # instead of on separate `__codegen` targets: each language's outputs
-    # are exposed as a sub-target carrying the lib.rs plus its
-    # FileDescriptorSet, which the `-rust`/`-tonic` siblings consume via
-    # `mapped_srcs` and downstream macros via `ProtobufCodegenInfo`.
+    # Re-export the hidden codegen runners' outputs as sub-targets: the
+    # lib.rs for the `-rust`/`-tonic` siblings' `mapped_srcs`, and the
+    # FileDescriptorSet for downstream schema registries.
     sub_targets = {}
-    if "rust" in ctx.attrs.languages:
-        lib_rs, descriptors = _run_codegen(ctx, ctx.attrs._rust_codegen, "proto_rust_codegen", "rust", False, "rust", info)
+    if ctx.attrs.rust_codegen != None:
+        codegen = ctx.attrs.rust_codegen
         sub_targets["rust-codegen"] = [
-            DefaultInfo(default_output = lib_rs),
-            ProtobufCodegenInfo(descriptors = descriptors),
+            codegen[DefaultInfo],
+            codegen[ProtobufCodegenInfo],
         ]
-    if "tonic" in ctx.attrs.languages:
-        # Same single-lib.rs shape as the rust codegen, but the lib carries
-        # prost messages *and* the tonic gRPC server.
-        lib_rs, descriptors = _run_codegen(ctx, ctx.attrs._tonic_codegen, "proto_tonic_codegen", "tonic", ctx.attrs.tonic_client, "tonic", info)
+    if ctx.attrs.tonic_codegen != None:
+        codegen = ctx.attrs.tonic_codegen
         sub_targets["tonic-codegen"] = [
-            DefaultInfo(default_output = lib_rs),
-            ProtobufCodegenInfo(descriptors = descriptors),
+            codegen[DefaultInfo],
+            codegen[ProtobufCodegenInfo],
         ]
 
     return [
@@ -106,13 +129,9 @@ def _protobuf_library_impl(ctx):
 _protobuf_library = rule(
     attrs = {
         "deps": attrs.list(attrs.dep(providers = [ProtobufLibraryInfo]), default = []),
-        "extern_paths": attrs.dict(attrs.string(), attrs.string(), default = {}),
-        "languages": attrs.list(attrs.string(), default = ["rust"]),
+        "rust_codegen": attrs.option(attrs.dep(providers = [DefaultInfo, ProtobufCodegenInfo]), default = None),
         "srcs": attrs.list(attrs.source()),
-        "tonic_client": attrs.bool(default = False),
-        "_protoc": attrs.exec_dep(default = "buckshot//protobuf/protoc:protoc"),
-        "_rust_codegen": attrs.exec_dep(default = "buckshot//protobuf:proto_codegen"),
-        "_tonic_codegen": attrs.exec_dep(default = "buckshot//protobuf:tonic_codegen"),
+        "tonic_codegen": attrs.option(attrs.dep(providers = [DefaultInfo, ProtobufCodegenInfo]), default = None),
     },
     impl = _protobuf_library_impl,
 )
@@ -182,23 +201,49 @@ def protobuf_library(
     but only `deps` become `-rust`/`-tonic` sibling edges on the emitted
     Rust libraries (an import-only layer has no sibling to edge to).
 
-    Each enabled language also exposes its codegen outputs as a sub-target
-    on `:<name>` — `:<name>[rust-codegen]`, `:<name>[tonic-codegen]` — which
-    carries the generated `lib.rs` plus the protoc `FileDescriptorSet`
-    (with `--include_imports`) it compiled from as
-    `ProtobufCodegenInfo.descriptors`, so downstream macros can build
+    The codegen itself runs in hidden first-pass targets
+    (`:<name>__rust_codegen`, `:<name>__tonic_codegen`, `visibility = []`):
+    each compiles `srcs` into a single `lib.rs` plus the protoc
+    `FileDescriptorSet` (with `--include_imports`) it compiled from. The
+    top-level `:<name>` target depends on them and re-exports both outputs
+    as sub-targets — `:<name>[rust-codegen]`, `:<name>[tonic-codegen]` —
+    carrying the `lib.rs` (`DefaultInfo`) and the descriptor set
+    (`ProtobufCodegenInfo.descriptors`), so downstream macros can build
     schema registries without re-running protoc. The `-rust`/`-tonic`
     siblings below consume the `lib.rs` via `mapped_srcs`.
     """
     _protobuf_library(
         name = name,
         deps = deps + include_deps,
-        extern_paths = extern_paths,
-        languages = languages,
+        rust_codegen = ":" + name + "__rust_codegen" if "rust" in languages else None,
         srcs = srcs,
-        tonic_client = tonic_client,
+        tonic_codegen = ":" + name + "__tonic_codegen" if "tonic" in languages else None,
         visibility = visibility,
     )
+
+    if "rust" in languages:
+        _protobuf_codegen(
+            name = name + "__rust_codegen",
+            _codegen = "buckshot//protobuf:proto_codegen",
+            category = "proto_rust_codegen",
+            client = False,
+            deps = deps + include_deps,
+            extern_paths = extern_paths,
+            srcs = srcs,
+            visibility = [],
+        )
+
+    if "tonic" in languages:
+        _protobuf_codegen(
+            name = name + "__tonic_codegen",
+            _codegen = "buckshot//protobuf:tonic_codegen",
+            category = "proto_tonic_codegen",
+            client = tonic_client,
+            deps = deps + include_deps,
+            extern_paths = extern_paths,
+            srcs = srcs,
+            visibility = [],
+        )
 
     if "rust" in languages:
         if runtime_deps == None:
