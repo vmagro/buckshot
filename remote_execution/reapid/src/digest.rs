@@ -125,10 +125,12 @@ pub enum Hasher {
 impl Hasher {
     pub fn new(function: DigestFunction) -> Hasher {
         match function {
-            DigestFunction::Sha256 => Hasher::Sha256(ring::digest::Context::new(&ring::digest::SHA256)),
-            DigestFunction::Sha1 => {
-                Hasher::Sha1(ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY))
+            DigestFunction::Sha256 => {
+                Hasher::Sha256(ring::digest::Context::new(&ring::digest::SHA256))
             }
+            DigestFunction::Sha1 => Hasher::Sha1(ring::digest::Context::new(
+                &ring::digest::SHA1_FOR_LEGACY_USE_ONLY,
+            )),
             DigestFunction::Blake3 => Hasher::Blake3(Box::new(blake3::Hasher::new())),
         }
     }
@@ -166,8 +168,11 @@ impl Hasher {
         };
         let actual = self.finish_hex();
         actual.len() == normalized.len()
-            && ring::constant_time::verify_slices_are_equal(actual.as_bytes(), normalized.as_bytes())
-                .is_ok()
+            && ring::constant_time::verify_slices_are_equal(
+                actual.as_bytes(),
+                normalized.as_bytes(),
+            )
+            .is_ok()
     }
 }
 
@@ -296,8 +301,14 @@ mod tests {
     #[test]
     fn empty_digests_differ_per_function() {
         let empty = DigestFunction::Sha256.empty_hex();
-        assert_eq!(empty, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(DigestFunction::Sha1.empty_hex(), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(
+            empty,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            DigestFunction::Sha1.empty_hex(),
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        );
         assert_eq!(
             DigestFunction::Blake3.empty_hex(),
             "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
@@ -329,14 +340,24 @@ mod tests {
         assert_eq!(resolve(b"abc", 0, &blake3_abc), Ok(DigestFunction::Blake3));
         // Wrong bytes, wrong function, bad hash, unknown function.
         assert_eq!(resolve(b"abd", 0, &sha256_abc), Err(ResolveError::Mismatch));
-        assert_eq!(resolve(b"abc", 1, &sha1_abc), Err(ResolveError::MalformedHash));
-        assert_eq!(resolve(b"abc", 3, &sha256_abc), Err(ResolveError::UnsupportedFunction(3)));
+        assert_eq!(
+            resolve(b"abc", 1, &sha1_abc),
+            Err(ResolveError::MalformedHash)
+        );
+        assert_eq!(
+            resolve(b"abc", 3, &sha256_abc),
+            Err(ResolveError::UnsupportedFunction(3))
+        );
         assert_eq!(resolve(b"abc", 0, "xyz"), Err(ResolveError::MalformedHash));
     }
 
     #[test]
     fn incremental_hasher_matches() {
-        for function in [DigestFunction::Sha256, DigestFunction::Sha1, DigestFunction::Blake3] {
+        for function in [
+            DigestFunction::Sha256,
+            DigestFunction::Sha1,
+            DigestFunction::Blake3,
+        ] {
             let mut hasher = Hasher::new(function);
             hasher.update(b"a");
             hasher.update(b"bc");
@@ -349,8 +370,15 @@ mod tests {
 
     #[test]
     fn proto_round_trip() {
-        for function in [DigestFunction::Sha256, DigestFunction::Sha1, DigestFunction::Blake3] {
-            assert_eq!(DigestFunction::from_proto(function.to_proto()), Some(function));
+        for function in [
+            DigestFunction::Sha256,
+            DigestFunction::Sha1,
+            DigestFunction::Blake3,
+        ] {
+            assert_eq!(
+                DigestFunction::from_proto(function.to_proto()),
+                Some(function)
+            );
         }
         assert_eq!(DigestFunction::from_proto(0), None);
         assert_eq!(DigestFunction::from_proto(10), None);

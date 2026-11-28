@@ -118,7 +118,11 @@ fn compat_label(npm_os: &Option<String>, npm_cpu: &Option<String>) -> Vec<String
     match (npm_os, npm_cpu) {
         (Some(os), Some(cpu)) => vec![format!("buckshot//third-party/npm/platform:{os}-{cpu}")],
         (Some(os), None) => vec![map_os(os).expect("already validated mappable").to_string()],
-        (None, Some(cpu)) => vec![map_cpu(cpu).expect("already validated mappable").to_string()],
+        (None, Some(cpu)) => vec![
+            map_cpu(cpu)
+                .expect("already validated mappable")
+                .to_string(),
+        ],
         (None, None) => vec![],
     }
 }
@@ -311,30 +315,31 @@ pub async fn resolve_packages(
         let npm_os = entry.os.first().cloned();
         let npm_cpu = entry.cpu.first().cloned();
         if let Some(v) = &npm_os
-            && map_os(v).is_none() {
-                pb.println(format!(
-                    "  (skipping {package_name}, no prelude//os mapping for {v:?})"
-                ));
-                pb.inc(1);
-                continue;
-            }
+            && map_os(v).is_none()
+        {
+            pb.println(format!(
+                "  (skipping {package_name}, no prelude//os mapping for {v:?})"
+            ));
+            pb.inc(1);
+            continue;
+        }
         if let Some(v) = &npm_cpu
-            && map_cpu(v).is_none() {
-                pb.println(format!(
-                    "  (skipping {package_name}, no prelude//cpu mapping for {v:?})"
-                ));
-                pb.inc(1);
-                continue;
-            }
+            && map_cpu(v).is_none()
+        {
+            pb.println(format!(
+                "  (skipping {package_name}, no prelude//cpu mapping for {v:?})"
+            ));
+            pb.inc(1);
+            continue;
+        }
 
-        if !is_root
-            && let Some(prev_key) = claimed_names.get(&package_name) {
-                pb.println(format!(
-                    "  (skipping {key}, already have {package_name} via {prev_key})"
-                ));
-                pb.inc(1);
-                continue;
-            }
+        if !is_root && let Some(prev_key) = claimed_names.get(&package_name) {
+            pb.println(format!(
+                "  (skipping {key}, already have {package_name} via {prev_key})"
+            ));
+            pb.inc(1);
+            continue;
+        }
         claimed_names.insert(package_name.clone(), key.clone());
 
         let target_name = derive_target_name(&relpath);
@@ -377,8 +382,7 @@ pub async fn resolve_packages(
             url,
             sha256: fingerprint.sha256,
             size_bytes: fingerprint.size_bytes,
-            strip_prefix: (fingerprint.top_dir != "package")
-                .then(|| fingerprint.top_dir.clone()),
+            strip_prefix: (fingerprint.top_dir != "package").then(|| fingerprint.top_dir.clone()),
             bin,
             compatible_with: compat_label(&npm_os, &npm_cpu),
             deps: BTreeSet::new(),

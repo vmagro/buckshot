@@ -197,7 +197,14 @@ mod tests {
         assert!(rule_matches(&rule, &meta));
         assert!(!rule_matches(
             &rule,
-            &meta_with(Hints { mnemonic: Some("Rustc".to_string()), ..Hints::default() }, 100, 0)
+            &meta_with(
+                Hints {
+                    mnemonic: Some("Rustc".to_string()),
+                    ..Hints::default()
+                },
+                100,
+                0
+            )
         ));
         assert!(!rule_matches(&rule, &meta_with(meta.hints.clone(), 5, 0)));
         // Empty rule matches everything.
@@ -259,7 +266,11 @@ mod tests {
         // Quota 20: evicts oldest unpinned ("a"), keeps "b" and pinned "c".
         assert_eq!(evict(&store, &rules, 20, 3000).await, 1);
         assert_eq!(store.len(), 2);
-        let hashes: Vec<String> = store.snapshot().iter().map(|(k, _)| k.hash.clone()).collect();
+        let hashes: Vec<String> = store
+            .snapshot()
+            .iter()
+            .map(|(k, _)| k.hash.clone())
+            .collect();
         let hash_a = DigestFunction::Sha256.hexdigest(&[b'a'; 10]);
         assert!(!hashes.contains(&hash_a));
         // Quota 5: evicts "b" but the pinned entry survives over quota.
@@ -278,7 +289,10 @@ mod tests {
         let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
         let data = vec![1u8; 10];
         let hash = DigestFunction::Sha256.hexdigest(&data);
-        store.cas_put(&data, &hash, 10, 1, &Hints::default(), 1000).await.unwrap();
+        store
+            .cas_put(&data, &hash, 10, 1, &Hints::default(), 1000)
+            .await
+            .unwrap();
         let rules = vec![Rule {
             name: "short".to_string(),
             target: vec![],

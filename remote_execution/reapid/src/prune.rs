@@ -137,8 +137,7 @@ async fn collect_kind(
     while let Some(fn_entry) = fn_dirs.next_entry().await? {
         // Only prune digest-function dirs the store owns; anything else is
         // foreign and left alone.
-        let Some(function) =
-            DigestFunction::from_dir_name(&fn_entry.file_name().to_string_lossy())
+        let Some(function) = DigestFunction::from_dir_name(&fn_entry.file_name().to_string_lossy())
         else {
             continue;
         };
@@ -150,7 +149,16 @@ async fn collect_kind(
             if !shard_entry.file_type().await?.is_dir() {
                 continue;
             }
-            collect_shard(&shard_entry.path(), kind, function, since, dry_run, stats, plan).await?;
+            collect_shard(
+                &shard_entry.path(),
+                kind,
+                function,
+                since,
+                dry_run,
+                stats,
+                plan,
+            )
+            .await?;
         }
     }
     Ok(())
@@ -429,11 +437,7 @@ fn ac_data_path(root: &Path, function: DigestFunction, hash: &str) -> PathBuf {
 /// Delete one file, accounting its bytes. Missing files are fine (a group
 /// delete may have taken the companion already); other errors fail loudly
 /// rather than silently keeping garbage in the uploaded cache.
-async fn remove_file(
-    path: &Path,
-    dry_run: bool,
-    stats: &mut PruneStats,
-) -> std::io::Result<()> {
+async fn remove_file(path: &Path, dry_run: bool, stats: &mut PruneStats) -> std::io::Result<()> {
     let bytes = tokio::fs::metadata(path)
         .await
         .map(|m| m.len())
@@ -586,7 +590,11 @@ mod tests {
         let root = test_root("dry-equals-real");
         {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-            for name in [b"old one".as_slice(), b"old two".as_slice(), b"new".as_slice()] {
+            for name in [
+                b"old one".as_slice(),
+                b"old two".as_slice(),
+                b"new".as_slice(),
+            ] {
                 let hash = DigestFunction::Sha256.hexdigest(name);
                 store
                     .cas_put(name, &hash, name.len() as u64, 0, &Hints::default(), 1000)
@@ -621,13 +629,27 @@ mod tests {
             let output = b"stale output";
             output_hash = DigestFunction::Sha256.hexdigest(output);
             store
-                .cas_put(output, &output_hash, output.len() as u64, 0, &Hints::default(), 1000)
+                .cas_put(
+                    output,
+                    &output_hash,
+                    output.len() as u64,
+                    0,
+                    &Hints::default(),
+                    1000,
+                )
                 .await
                 .unwrap();
             let nested = b"stale nested";
             nested_hash = DigestFunction::Sha256.hexdigest(nested);
             store
-                .cas_put(nested, &nested_hash, nested.len() as u64, 0, &Hints::default(), 1000)
+                .cas_put(
+                    nested,
+                    &nested_hash,
+                    nested.len() as u64,
+                    0,
+                    &Hints::default(),
+                    1000,
+                )
                 .await
                 .unwrap();
             let subdir = reapi::Directory {
@@ -746,7 +768,14 @@ mod tests {
             let output = b"orphaned output";
             output_hash = DigestFunction::Sha256.hexdigest(output);
             store
-                .cas_put(output, &output_hash, output.len() as u64, 0, &Hints::default(), 1000)
+                .cas_put(
+                    output,
+                    &output_hash,
+                    output.len() as u64,
+                    0,
+                    &Hints::default(),
+                    1000,
+                )
                 .await
                 .unwrap();
             let action = b"stale action";
@@ -798,11 +827,15 @@ mod tests {
                 .parent()
                 .unwrap()
                 .to_path_buf();
-            tokio::fs::write(shard.join("abc.tmp-1-2"), b"partial").await.unwrap();
+            tokio::fs::write(shard.join("abc.tmp-1-2"), b"partial")
+                .await
+                .unwrap();
             tokio::fs::write(root.join("uploads").join("uuid.part"), b"partial")
                 .await
                 .unwrap();
-            tokio::fs::write(shard.join("00deadbeef.meta.json"), b"{}").await.unwrap();
+            tokio::fs::write(shard.join("00deadbeef.meta.json"), b"{}")
+                .await
+                .unwrap();
         }
         let stats = prune_untouched(&root, since, false).await.unwrap();
         // The fresh entry survives (data mtime is now); everything else goes.

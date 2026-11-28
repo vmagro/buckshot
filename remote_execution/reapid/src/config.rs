@@ -209,8 +209,7 @@ fn valid_remote_endpoint(endpoint: &str) -> bool {
 
 impl Config {
     pub fn from_toml(text: &str) -> Result<Config, String> {
-        let config: Config =
-            toml::from_str(text).map_err(|e| format!("invalid config: {e}"))?;
+        let config: Config = toml::from_str(text).map_err(|e| format!("invalid config: {e}"))?;
         config.validate()
     }
 
@@ -259,10 +258,16 @@ impl Config {
             return Err("a \"self\" backend requires store_dir to be set".to_string());
         }
         if !has_self && self.store_dir.is_some() {
-            return Err("store_dir is set but no backend is \"self\": nothing would read the store".to_string());
+            return Err(
+                "store_dir is set but no backend is \"self\": nothing would read the store"
+                    .to_string(),
+            );
         }
         if !has_self && !self.rules.is_empty() {
-            return Err("[[rules]] are set but no backend is \"self\": nothing would apply them".to_string());
+            return Err(
+                "[[rules]] are set but no backend is \"self\": nothing would apply them"
+                    .to_string(),
+            );
         }
         Ok(self)
     }
@@ -374,7 +379,10 @@ endpoint = "https://cache.example.com:443"
         // No backends at all.
         assert!(Config::from_toml("bind = \"127.0.0.1:1\"\nstore_dir = \"/tmp/x\"").is_err());
         let backends = "[[backends]]\nname = \"local\"\nendpoint = \"self\"\n";
-        assert!(Config::from_toml(&format!("bind = \"x\"\nstore_dir = \"/tmp/x\"\n{backends}")).is_err());
+        assert!(
+            Config::from_toml(&format!("bind = \"x\"\nstore_dir = \"/tmp/x\"\n{backends}"))
+                .is_err()
+        );
         assert!(
             Config::from_toml(&format!(
                 "bind = \"127.0.0.1:1\"\nstore_dir = \"/tmp/x\"\ndigest_functions = []\n{backends}"
@@ -388,8 +396,10 @@ endpoint = "https://cache.example.com:443"
             .is_err()
         );
         assert!(
-            Config::from_toml(&format!("bind = \"127.0.0.1:1\"\nstore_dir = \"/tmp/x\"\nbogus = 1\n{backends}"))
-                .is_err()
+            Config::from_toml(&format!(
+                "bind = \"127.0.0.1:1\"\nstore_dir = \"/tmp/x\"\nbogus = 1\n{backends}"
+            ))
+            .is_err()
         );
         // self without a store; store/rules without self.
         assert!(
@@ -423,8 +433,10 @@ endpoint = "https://cache.example.com:443"
             "[[backends]]\nname = \"r\"\nendpoint = \"http://127.0.0.1:9\"\nmax_consecutive_failures = 0\n",
         ] {
             assert!(
-                Config::from_toml(&format!("bind = \"127.0.0.1:1\"\nstore_dir = \"/tmp/x\"\n{bad_backend}"))
-                    .is_err(),
+                Config::from_toml(&format!(
+                    "bind = \"127.0.0.1:1\"\nstore_dir = \"/tmp/x\"\n{bad_backend}"
+                ))
+                .is_err(),
                 "accepted {bad_backend:?}"
             );
         }

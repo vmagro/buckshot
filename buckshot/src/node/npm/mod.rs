@@ -12,11 +12,10 @@ mod lockfile;
 pub(crate) mod registry;
 mod starlark;
 
-pub(crate) use app_deps::AppDepsArgs;
-
 use std::path::PathBuf;
 
 use anyhow::Context;
+pub(crate) use app_deps::AppDepsArgs;
 use clap::Args;
 use clap::Subcommand;
 

@@ -463,15 +463,15 @@ pub fn refresh_aliases(dir: &std::path::Path) -> anyhow::Result<()> {
     let stables = crate::releases::scan_releases(&dir.join("stable"))?;
     for date in &nightlies {
         if !crate::releases::is_date(date) {
-            anyhow::bail!("{}/nightly/{date} is not a YYYY-MM-DD release", dir.display());
+            anyhow::bail!(
+                "{}/nightly/{date} is not a YYYY-MM-DD release",
+                dir.display()
+            );
         }
     }
     for version in &stables {
         if crate::releases::semver_key(version).is_none() {
-            anyhow::bail!(
-                "{}/stable/{version} is not an X.Y.Z release",
-                dir.display()
-            );
+            anyhow::bail!("{}/stable/{version} is not an X.Y.Z release", dir.display());
         }
     }
     if nightlies.is_empty() && stables.is_empty() {

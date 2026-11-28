@@ -86,9 +86,10 @@ pub async fn generate(args: ToolchainArgs) -> anyhow::Result<()> {
         target_triples: &targets,
     })?;
 
-    let output = args.output.clone().unwrap_or_else(|| {
-        PathBuf::from(format!("cxx/toolchains/{version}/BUCK"))
-    });
+    let output = args
+        .output
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(format!("cxx/toolchains/{version}/BUCK")));
     if output.ends_with("cxx/toolchain/BUCK") {
         anyhow::bail!(
             "refusing to write a generated instance over cxx/toolchain/BUCK: that file holds the hand-written rule wiring shared by every release -- omit --output to write cxx/toolchains/{version}/BUCK instead"
@@ -99,8 +100,7 @@ pub async fn generate(args: ToolchainArgs) -> anyhow::Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(&output, rendered)
-        .with_context(|| format!("writing {}", output.display()))?;
+    std::fs::write(&output, rendered).with_context(|| format!("writing {}", output.display()))?;
 
     eprintln!(
         "cxx toolchain: wrote zig {} ({}) to {}",

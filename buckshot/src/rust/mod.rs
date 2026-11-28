@@ -35,9 +35,10 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Args;
-
-pub use clippy::{ClippyArgs, clippy};
-pub use rust_project::{RustProjectArgs, rust_project};
+pub use clippy::ClippyArgs;
+pub use clippy::clippy;
+pub use rust_project::RustProjectArgs;
+pub use rust_project::rust_project;
 
 fn default_hosts() -> Vec<String> {
     [
@@ -117,9 +118,10 @@ pub async fn generate(args: ToolchainArgs) -> anyhow::Result<()> {
     let manifest: manifest::Manifest = toml::from_str(&body).context("parsing channel TOML")?;
 
     let (channel, version) = manifest::channel_and_version(&manifest, &args.channel_toml)?;
-    let output = args.output.clone().unwrap_or_else(|| {
-        PathBuf::from(format!("rust/toolchains/{channel}/{version}/BUCK"))
-    });
+    let output = args
+        .output
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(format!("rust/toolchains/{channel}/{version}/BUCK")));
     if output.ends_with("rust/toolchain/BUCK") {
         anyhow::bail!(
             "refusing to write a generated instance over rust/toolchain/BUCK: that file holds the hand-written rule wiring shared by every release -- omit --output to write rust/toolchains/{channel}/{version}/BUCK instead"

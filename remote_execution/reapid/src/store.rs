@@ -163,7 +163,10 @@ impl fmt::Display for StoreError {
             StoreError::Io(e) => write!(f, "store i/o: {e}"),
             StoreError::Resolve(e) => write!(f, "{e}"),
             StoreError::SizeMismatch { expected, actual } => {
-                write!(f, "size mismatch: digest says {expected} bytes, got {actual}")
+                write!(
+                    f,
+                    "size mismatch: digest says {expected} bytes, got {actual}"
+                )
             }
             StoreError::TooLarge { size, max } => {
                 write!(f, "blob size {size} exceeds limit {max}")
@@ -302,7 +305,9 @@ impl Store {
     }
 
     fn cas_compressed_path(&self, function: DigestFunction, hash: &str) -> PathBuf {
-        let mut path = self.data_path(EntryKind::Cas, function, hash).into_os_string();
+        let mut path = self
+            .data_path(EntryKind::Cas, function, hash)
+            .into_os_string();
         path.push(".zst");
         PathBuf::from(path)
     }
@@ -317,7 +322,9 @@ impl Store {
         self.index.lock().expect("index mutex poisoned")
     }
 
-    fn lock_uploads(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<Upload>>>> {
+    fn lock_uploads(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<Upload>>>> {
         self.uploads.lock().expect("uploads mutex poisoned")
     }
 
@@ -457,7 +464,11 @@ impl Store {
         Ok(())
     }
 
-    async fn write_file_atomic(&self, path: &std::path::Path, data: &[u8]) -> Result<(), StoreError> {
+    async fn write_file_atomic(
+        &self,
+        path: &std::path::Path,
+        data: &[u8],
+    ) -> Result<(), StoreError> {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -546,7 +557,11 @@ impl Store {
     /// Look up a CAS blob across digest-function candidates (explicit function
     /// first when stated). Returns the stored function and a meta snapshot.
     /// The conventional empty blob synthesizes as present without storage.
-    pub fn cas_lookup(&self, hash: &str, proto_function: i32) -> Option<(DigestFunction, BlobMeta)> {
+    pub fn cas_lookup(
+        &self,
+        hash: &str,
+        proto_function: i32,
+    ) -> Option<(DigestFunction, BlobMeta)> {
         self.lookup(EntryKind::Cas, hash, proto_function)
     }
 
@@ -627,10 +642,13 @@ impl Store {
             return Ok(Some(zst_path));
         }
         let data = tokio::fs::read(self.data_path(EntryKind::Cas, function, hash)).await?;
-        let encoded =
-            ruzstd::encoding::compress_to_vec(&data[..], ruzstd::encoding::CompressionLevel::Fastest);
+        let encoded = ruzstd::encoding::compress_to_vec(
+            &data[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
         self.write_file_atomic(&zst_path, &encoded).await?;
-        self.set_compressed_size(&key, encoded.len() as u64, now).await?;
+        self.set_compressed_size(&key, encoded.len() as u64, now)
+            .await?;
         Ok(Some(zst_path))
     }
 
@@ -695,13 +713,24 @@ impl Store {
                 max: self.max_blob_bytes,
             });
         }
-        self.write_canonical(EntryKind::ActionCache, function, &hash, result_bytes, hints, now)
-            .await?;
+        self.write_canonical(
+            EntryKind::ActionCache,
+            function,
+            &hash,
+            result_bytes,
+            hints,
+            now,
+        )
+        .await?;
         Ok(function)
     }
 
     /// Look up an ActionResult, fanning out across candidate functions like CAS.
-    pub fn ac_lookup(&self, action_hash: &str, proto_function: i32) -> Option<(DigestFunction, BlobMeta)> {
+    pub fn ac_lookup(
+        &self,
+        action_hash: &str,
+        proto_function: i32,
+    ) -> Option<(DigestFunction, BlobMeta)> {
         self.lookup(EntryKind::ActionCache, action_hash, proto_function)
     }
 
@@ -838,7 +867,11 @@ impl Store {
     /// function and the WIRE bytes committed (what the client sent, which is
     /// what `WriteResponse.committed_size` must echo — for compressed
     /// uploads this differs from the decoded size).
-    pub async fn upload_finish(&self, id: &str, now: u64) -> Result<(DigestFunction, u64), StoreError> {
+    pub async fn upload_finish(
+        &self,
+        id: &str,
+        now: u64,
+    ) -> Result<(DigestFunction, u64), StoreError> {
         // Seal under the upload's lock (waiting out any in-flight append),
         // then drop the id: appends racing the claim fail sealed instead of
         // writing to the renamed-away spool.
@@ -861,7 +894,10 @@ impl Store {
         };
         self.lock_uploads().remove(id);
         let result = match expect.compressed {
-            true => self.finish_compressed_upload(&path, &expect, &hints, now).await,
+            true => {
+                self.finish_compressed_upload(&path, &expect, &hints, now)
+                    .await
+            }
             false => self.finish_plain_upload(&path, &expect, &hints, now).await,
         };
         // The spool is consumed on success (renamed); on failure it must go.
@@ -1027,7 +1063,10 @@ impl Store {
             let zst_dest = self.cas_compressed_path(function, &hash);
             tokio::fs::rename(spool, &zst_dest).await?;
             sync_parent_dir(&dest).await?;
-            let zst_size = tokio::fs::metadata(&zst_dest).await.map(|m| m.len()).unwrap_or(0);
+            let zst_size = tokio::fs::metadata(&zst_dest)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
             let mut meta = BlobMeta::new(decoded_size, now, hints.clone());
             meta.seq = self.next_seq();
             meta.compressed_size_bytes = Some(zst_size);
@@ -1127,7 +1166,8 @@ impl Store {
                 Err(_) => continue,
             };
             while let Some(fn_entry) = fn_dirs.next_entry().await? {
-                let Some(function) = DigestFunction::from_dir_name(&fn_entry.file_name().to_string_lossy())
+                let Some(function) =
+                    DigestFunction::from_dir_name(&fn_entry.file_name().to_string_lossy())
                 else {
                     continue;
                 };
@@ -1180,7 +1220,10 @@ impl Store {
                             hash: name.clone(),
                         };
                         let data_path = file_entry.path();
-                        let size = tokio::fs::metadata(&data_path).await.map(|m| m.len()).unwrap_or(0);
+                        let size = tokio::fs::metadata(&data_path)
+                            .await
+                            .map(|m| m.len())
+                            .unwrap_or(0);
                         let meta_path = Self::meta_path_for(&data_path);
                         let mut meta = match tokio::fs::read(&meta_path).await {
                             Ok(json) => serde_json::from_slice::<BlobMeta>(&json).ok(),
@@ -1194,7 +1237,8 @@ impl Store {
                             fresh.seq = self.next_seq();
                             if kind == EntryKind::Cas
                                 && let Ok(zst_meta) =
-                                    tokio::fs::metadata(&self.cas_compressed_path(function, &name)).await
+                                    tokio::fs::metadata(&self.cas_compressed_path(function, &name))
+                                        .await
                             {
                                 fresh.compressed_size_bytes = Some(zst_meta.len());
                             }
@@ -1206,7 +1250,8 @@ impl Store {
                             // unclaimed .zst is garbage, a claimed-but-missing
                             // one must not count toward the quota.
                             let zst_path = self.cas_compressed_path(function, &name);
-                            let zst_exists = tokio::fs::try_exists(&zst_path).await.unwrap_or(false);
+                            let zst_exists =
+                                tokio::fs::try_exists(&zst_path).await.unwrap_or(false);
                             if meta.compressed_size_bytes.is_none() && zst_exists {
                                 let _ = tokio::fs::remove_file(&zst_path).await;
                             } else if meta.compressed_size_bytes.is_some() && !zst_exists {
@@ -1284,7 +1329,9 @@ fn decode_frame<R: std::io::Read, W: std::io::Write>(
     let mut written = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        let n = decoder.read(&mut buf).map_err(|e| StoreError::Decode(e.to_string()))?;
+        let n = decoder
+            .read(&mut buf)
+            .map_err(|e| StoreError::Decode(e.to_string()))?;
         if n == 0 {
             break;
         }
@@ -1302,7 +1349,9 @@ fn decode_frame<R: std::io::Read, W: std::io::Write>(
     let mut src = decoder.into_inner();
     let mut probe = [0u8; 1];
     if src.read(&mut probe).map_err(StoreError::Io)? != 0 {
-        return Err(StoreError::Decode("trailing data after zstd frame".to_string()));
+        return Err(StoreError::Decode(
+            "trailing data after zstd frame".to_string(),
+        ));
     }
     Ok(written)
 }
@@ -1385,7 +1434,9 @@ mod tests {
         assert_eq!(meta.size_bytes, data.len() as u64);
         assert_eq!(meta.hints.mnemonic.as_deref(), Some("Rustc"));
         assert_eq!(meta.hints.target_id.as_deref(), Some("//foo:bar"));
-        let bytes = tokio::fs::read(store.cas_data_path(found, &hash)).await.unwrap();
+        let bytes = tokio::fs::read(store.cas_data_path(found, &hash))
+            .await
+            .unwrap();
         assert_eq!(bytes, data);
         // Explicit function + uppercase hash also resolve.
         assert!(store.cas_lookup(&hash.to_uppercase(), 1).is_some());
@@ -1399,7 +1450,9 @@ mod tests {
             Err(StoreError::Resolve(ResolveError::Mismatch))
         ));
         assert!(matches!(
-            store.cas_put(data, &hash, data.len() as u64, 2, &hints(), 1000).await,
+            store
+                .cas_put(data, &hash, data.len() as u64, 2, &hints(), 1000)
+                .await,
             Err(StoreError::Resolve(_))
         ));
         let _ = std::fs::remove_dir_all(&root);
@@ -1409,7 +1462,11 @@ mod tests {
     async fn empty_blob_is_synthesized() {
         let root = test_root("empty-synth");
         let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-        for function in [DigestFunction::Sha256, DigestFunction::Sha1, DigestFunction::Blake3] {
+        for function in [
+            DigestFunction::Sha256,
+            DigestFunction::Sha1,
+            DigestFunction::Blake3,
+        ] {
             let (found, meta) = store.cas_lookup(&function.empty_hex(), 0).unwrap();
             assert_eq!(found, function);
             assert_eq!(meta.size_bytes, 0);
@@ -1424,8 +1481,10 @@ mod tests {
         let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
         let data = vec![7u8; 100_000];
         let hash = DigestFunction::Sha256.hexdigest(&data);
-        let zst =
-            ruzstd::encoding::compress_to_vec(&data[..], ruzstd::encoding::CompressionLevel::Fastest);
+        let zst = ruzstd::encoding::compress_to_vec(
+            &data[..],
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
         assert!(zst.len() < data.len());
         store
             .cas_put_compressed(&zst, &hash, data.len() as u64, 0, &hints(), 1000)
@@ -1434,7 +1493,11 @@ mod tests {
         let (function, meta) = store.cas_lookup(&hash, 0).unwrap();
         assert_eq!(meta.compressed_size_bytes, Some(zst.len() as u64));
         // Passthrough serves the sender's exact bytes.
-        let zst_path = store.cas_compressed_path_for(function, &hash, 1000).await.unwrap().unwrap();
+        let zst_path = store
+            .cas_compressed_path_for(function, &hash, 1000)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(tokio::fs::read(&zst_path).await.unwrap(), zst);
         // Corrupt zstd fails closed.
         assert!(matches!(
@@ -1457,10 +1520,17 @@ mod tests {
             .await
             .unwrap();
         let (function, _) = store.cas_lookup(&hash, 0).unwrap();
-        let zst_path = store.cas_compressed_path_for(function, &hash, 1000).await.unwrap().unwrap();
+        let zst_path = store
+            .cas_compressed_path_for(function, &hash, 1000)
+            .await
+            .unwrap()
+            .unwrap();
         let zst = tokio::fs::read(&zst_path).await.unwrap();
         // The on-demand encoding round-trips through the decoder.
-        assert_eq!(decode_capped(&zst, data.len() as u64, 1 << 30).unwrap(), data);
+        assert_eq!(
+            decode_capped(&zst, data.len() as u64, 1 << 30).unwrap(),
+            data
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1470,13 +1540,22 @@ mod tests {
         let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
         let action_hash = DigestFunction::Sha256.hexdigest(b"fake action");
         let result = b"fake action result";
-        store.ac_put(&action_hash, 0, result, &hints(), 1000).await.unwrap();
+        store
+            .ac_put(&action_hash, 0, result, &hints(), 1000)
+            .await
+            .unwrap();
         let (function, meta) = store.ac_lookup(&action_hash, 1).unwrap();
         assert_eq!(function, DigestFunction::Sha256);
         assert_eq!(meta.size_bytes, result.len() as u64);
-        let bytes = tokio::fs::read(store.ac_data_path(function, &action_hash)).await.unwrap();
+        let bytes = tokio::fs::read(store.ac_data_path(function, &action_hash))
+            .await
+            .unwrap();
         assert_eq!(bytes, result);
-        assert!(store.ac_lookup(&DigestFunction::Sha256.hexdigest(b"other"), 0).is_none());
+        assert!(
+            store
+                .ac_lookup(&DigestFunction::Sha256.hexdigest(b"other"), 0)
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1563,12 +1642,17 @@ mod tests {
             store.upload_append("race", 0, data)
         );
         assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
-        assert_eq!(store.upload_committed("race").await, Some(data.len() as u64));
+        assert_eq!(
+            store.upload_committed("race").await,
+            Some(data.len() as u64)
+        );
         let (function, committed) = store.upload_finish("race", 1000).await.unwrap();
         assert_eq!(function, DigestFunction::Sha256);
         assert_eq!(committed, data.len() as u64);
         assert_eq!(
-            tokio::fs::read(store.cas_data_path(function, &hash)).await.unwrap(),
+            tokio::fs::read(store.cas_data_path(function, &hash))
+                .await
+                .unwrap(),
             data
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1639,15 +1723,22 @@ mod tests {
         let hash = DigestFunction::Sha256.hexdigest(data);
         {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-            store.cas_put(data, &hash, data.len() as u64, 0, &hints(), 1000).await.unwrap();
+            store
+                .cas_put(data, &hash, data.len() as u64, 0, &hints(), 1000)
+                .await
+                .unwrap();
             // Corrupt the sidecar; the bytes stay valid.
             let meta = Store::meta_path_for(&store.cas_data_path(DigestFunction::Sha256, &hash));
             tokio::fs::write(&meta, b"{oops").await.unwrap();
             // Orphan sidecar + orphan .zst get swept.
-            let orphan =
-                store.cas_data_path(DigestFunction::Sha256, &DigestFunction::Sha256.hexdigest(b"x"));
+            let orphan = store.cas_data_path(
+                DigestFunction::Sha256,
+                &DigestFunction::Sha256.hexdigest(b"x"),
+            );
             let _ = tokio::fs::create_dir_all(orphan.parent().unwrap()).await;
-            tokio::fs::write(Store::meta_path_for(&orphan), b"{}").await.unwrap();
+            tokio::fs::write(Store::meta_path_for(&orphan), b"{}")
+                .await
+                .unwrap();
         }
         let store = Store::open(root.clone(), 1 << 30, 2000).await.unwrap();
         assert_eq!(store.len(), 1);
@@ -1707,7 +1798,10 @@ mod tests {
                 .cas_put_compressed(&zst, &zst_hash, zst_data.len() as u64, 0, &hints(), 1000)
                 .await
                 .unwrap();
-            store.ac_put(&action_hash, 0, result, &hints(), 1000).await.unwrap();
+            store
+                .ac_put(&action_hash, 0, result, &hints(), 1000)
+                .await
+                .unwrap();
             // Persisted access stats survive; the untouched blob keeps zeros.
             store
                 .record_access(
@@ -1745,7 +1839,11 @@ mod tests {
         for (hash, function, want) in [
             (plain_hash.clone(), DigestFunction::Sha256, plain.to_vec()),
             (sha1_hash.clone(), DigestFunction::Sha1, sha1_data.to_vec()),
-            (blake3_hash.clone(), DigestFunction::Blake3, blake3_data.to_vec()),
+            (
+                blake3_hash.clone(),
+                DigestFunction::Blake3,
+                blake3_data.to_vec(),
+            ),
             (zst_hash.clone(), DigestFunction::Sha256, zst_data.clone()),
         ] {
             let (found, meta) = store.cas_lookup(&hash, 0).unwrap();
@@ -1754,7 +1852,12 @@ mod tests {
             assert_eq!(meta.first_seen, 1000);
             assert_eq!(meta.hints.mnemonic.as_deref(), Some("Rustc"));
             assert_eq!(meta.hints.target_id.as_deref(), Some("//foo:bar"));
-            assert_eq!(tokio::fs::read(store.cas_data_path(found, &hash)).await.unwrap(), want);
+            assert_eq!(
+                tokio::fs::read(store.cas_data_path(found, &hash))
+                    .await
+                    .unwrap(),
+                want
+            );
         }
         let (_, plain_meta) = store.cas_lookup(&plain_hash, 0).unwrap();
         assert_eq!(plain_meta.access_count, 1);
@@ -1764,7 +1867,9 @@ mod tests {
         // The ActionCache entry round-trips too.
         let (function, _) = store.ac_lookup(&action_hash, 0).unwrap();
         assert_eq!(
-            tokio::fs::read(store.ac_data_path(function, &action_hash)).await.unwrap(),
+            tokio::fs::read(store.ac_data_path(function, &action_hash))
+                .await
+                .unwrap(),
             result
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1778,12 +1883,24 @@ mod tests {
         let hash_c = DigestFunction::Sha256.hexdigest(b"c");
         {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-            store.cas_put(b"a", &hash_a, 1, 0, &Hints::default(), 1000).await.unwrap();
-            store.cas_put(b"b", &hash_b, 1, 0, &Hints::default(), 1000).await.unwrap();
-            assert!(store.cas_lookup(&hash_a, 0).unwrap().1.seq < store.cas_lookup(&hash_b, 0).unwrap().1.seq);
+            store
+                .cas_put(b"a", &hash_a, 1, 0, &Hints::default(), 1000)
+                .await
+                .unwrap();
+            store
+                .cas_put(b"b", &hash_b, 1, 0, &Hints::default(), 1000)
+                .await
+                .unwrap();
+            assert!(
+                store.cas_lookup(&hash_a, 0).unwrap().1.seq
+                    < store.cas_lookup(&hash_b, 0).unwrap().1.seq
+            );
         }
         let store = Store::open(root.clone(), 1 << 30, 2000).await.unwrap();
-        store.cas_put(b"c", &hash_c, 1, 0, &Hints::default(), 2000).await.unwrap();
+        store
+            .cas_put(b"c", &hash_c, 1, 0, &Hints::default(), 2000)
+            .await
+            .unwrap();
         // LRU order spans the restart: a < b < c.
         let seq_a = store.cas_lookup(&hash_a, 0).unwrap().1.seq;
         let seq_b = store.cas_lookup(&hash_b, 0).unwrap().1.seq;
@@ -1799,7 +1916,10 @@ mod tests {
         let hash = DigestFunction::Sha256.hexdigest(data);
         {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-            store.cas_put(data, &hash, data.len() as u64, 0, &hints(), 1000).await.unwrap();
+            store
+                .cas_put(data, &hash, data.len() as u64, 0, &hints(), 1000)
+                .await
+                .unwrap();
             // Crash debris: temp files a crash interrupted mid-rename, for
             // both data and sidecar shapes.
             let data_tmp = store
@@ -1813,7 +1933,11 @@ mod tests {
         }
         let store = Store::open(root.clone(), 1 << 30, 2000).await.unwrap();
         assert!(store.cas_lookup(&hash, 0).is_some());
-        let shard = store.cas_data_path(DigestFunction::Sha256, &hash).parent().unwrap().to_path_buf();
+        let shard = store
+            .cas_data_path(DigestFunction::Sha256, &hash)
+            .parent()
+            .unwrap()
+            .to_path_buf();
         let mut entries = tokio::fs::read_dir(&shard).await.unwrap();
         let mut names = Vec::new();
         while let Some(entry) = entries.next_entry().await.unwrap() {
@@ -1830,7 +1954,10 @@ mod tests {
         let hash = DigestFunction::Sha256.hexdigest(data);
         let meta_path = {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-            store.cas_put(data, &hash, data.len() as u64, 0, &hints(), 1000).await.unwrap();
+            store
+                .cas_put(data, &hash, data.len() as u64, 0, &hints(), 1000)
+                .await
+                .unwrap();
             Store::meta_path_for(&store.cas_data_path(DigestFunction::Sha256, &hash))
         };
         // Backdate the sidecar: a clean reopen must index it without
@@ -1844,7 +1971,10 @@ mod tests {
             .unwrap();
         let store = Store::open(root.clone(), 1 << 30, 2000).await.unwrap();
         assert!(store.cas_lookup(&hash, 0).is_some());
-        assert_eq!(std::fs::metadata(&meta_path).unwrap().modified().unwrap(), old);
+        assert_eq!(
+            std::fs::metadata(&meta_path).unwrap().modified().unwrap(),
+            old
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1859,7 +1989,9 @@ mod tests {
         {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
             let path = store.cas_data_path(DigestFunction::Sha256, &hash);
-            tokio::fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+            tokio::fs::create_dir_all(path.parent().unwrap())
+                .await
+                .unwrap();
             tokio::fs::write(&path, data).await.unwrap();
         }
         let store = Store::open(root.clone(), 1 << 30, 2000).await.unwrap();
@@ -1885,15 +2017,27 @@ mod tests {
         let hash = DigestFunction::Sha256.hexdigest(&data);
         {
             let store = Store::open(root.clone(), 1 << 30, 1000).await.unwrap();
-            store.cas_put(&data, &hash, data.len() as u64, 0, &hints(), 1000).await.unwrap();
+            store
+                .cas_put(&data, &hash, data.len() as u64, 0, &hints(), 1000)
+                .await
+                .unwrap();
             let zst_path = store.cas_compressed_path(DigestFunction::Sha256, &hash);
             tokio::fs::write(&zst_path, b"unclaimed").await.unwrap();
         }
         let store = Store::open(root.clone(), 1 << 30, 2000).await.unwrap();
         let (function, meta) = store.cas_lookup(&hash, 0).unwrap();
-        assert_eq!(tokio::fs::read(store.cas_data_path(function, &hash)).await.unwrap(), data);
+        assert_eq!(
+            tokio::fs::read(store.cas_data_path(function, &hash))
+                .await
+                .unwrap(),
+            data
+        );
         assert_eq!(meta.compressed_size_bytes, None);
-        assert!(!tokio::fs::try_exists(store.cas_compressed_path(function, &hash)).await.unwrap());
+        assert!(
+            !tokio::fs::try_exists(store.cas_compressed_path(function, &hash))
+                .await
+                .unwrap()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

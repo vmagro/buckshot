@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
+
 use anyhow::Context;
 use serde::Deserialize;
-use std::collections::BTreeMap;
 
 /// One per-arch entry inside a version object:
 /// `"aarch64-macos": {"tarball": ..., "shasum": ..., "size": "52238004"}`.

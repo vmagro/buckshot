@@ -89,9 +89,10 @@ pub async fn generate(args: ToolchainArgs) -> anyhow::Result<()> {
         typescript_version: args.typescript_version.as_deref(),
     })?;
 
-    let output = args.output.clone().unwrap_or_else(|| {
-        PathBuf::from(format!("node/toolchains/{}/BUCK", args.version))
-    });
+    let output = args
+        .output
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(format!("node/toolchains/{}/BUCK", args.version)));
     if output.ends_with("node/toolchain/BUCK") {
         anyhow::bail!(
             "refusing to write a generated instance over node/toolchain/BUCK: that path is reserved for the hand-written rule wiring shared by every release -- omit --output to write node/toolchains/{}/BUCK instead",
@@ -103,8 +104,7 @@ pub async fn generate(args: ToolchainArgs) -> anyhow::Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(&output, rendered)
-        .with_context(|| format!("writing {}", output.display()))?;
+    std::fs::write(&output, rendered).with_context(|| format!("writing {}", output.display()))?;
 
     eprintln!(
         "node toolchain: wrote node {} to {}",
@@ -143,11 +143,15 @@ pub async fn generate_typescript(args: TypescriptArgs) -> anyhow::Result<()> {
     for triple in &args.hosts {
         let suffix = manifest::typescript_package(triple)?;
         let name = format!("@typescript/typescript-{suffix}");
-        let url = format!("https://registry.npmjs.org/{name}/-/typescript-{suffix}-{}.tgz", args.version);
+        let url = format!(
+            "https://registry.npmjs.org/{name}/-/typescript-{suffix}-{}.tgz",
+            args.version
+        );
         // Same fingerprinting `node npm buckify` uses: downloads the
         // tarball for sha256/size, verifies the registry shasum, and
         // detects the wrapper dir.
-        let fp = super::npm::registry::fetch_fingerprint(&client, &name, &args.version, &url).await?;
+        let fp =
+            super::npm::registry::fetch_fingerprint(&client, &name, &args.version, &url).await?;
         components.push(manifest::Component {
             target_name: format!("typescript-{triple}"),
             url,
@@ -172,8 +176,7 @@ pub async fn generate_typescript(args: TypescriptArgs) -> anyhow::Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(&output, rendered)
-        .with_context(|| format!("writing {}", output.display()))?;
+    std::fs::write(&output, rendered).with_context(|| format!("writing {}", output.display()))?;
 
     eprintln!(
         "node typescript: wrote typescript {} to {}",

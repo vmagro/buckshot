@@ -76,9 +76,19 @@ impl Shared {
             return;
         };
         let _guard = self.evict_lock.lock().await;
-        let deleted = policy::evict(store, &self.config.rules, self.config.max_store_bytes, now_unix()).await;
+        let deleted = policy::evict(
+            store,
+            &self.config.rules,
+            self.config.max_store_bytes,
+            now_unix(),
+        )
+        .await;
         if deleted > 0 {
-            tracing::debug!(deleted, total_bytes = store.total_bytes(), "evicted entries");
+            tracing::debug!(
+                deleted,
+                total_bytes = store.total_bytes(),
+                "evicted entries"
+            );
         }
     }
 }
@@ -191,7 +201,9 @@ pub struct ResourceName {
 }
 
 pub fn parse_resource_name(name: &str) -> Result<ResourceName, tonic::Status> {
-    let invalid = |detail: &str| tonic::Status::invalid_argument(format!("bad resource name {name:?}: {detail}"));
+    let invalid = |detail: &str| {
+        tonic::Status::invalid_argument(format!("bad resource name {name:?}: {detail}"))
+    };
     let segments: Vec<&str> = name.split('/').filter(|s| !s.is_empty()).collect();
     if segments.len() < 3 {
         return Err(invalid("want [.../]blobs/<hash>/<size>"));
@@ -274,6 +286,12 @@ fn per_blob_error(e: &StoreError) -> rpc_status::Status {
 
 #[tonic::async_trait]
 impl reapi::content_addressable_storage_server::ContentAddressableStorage for Api {
+    type GetChunkMappingStream = tokio_stream::wrappers::ReceiverStream<
+        Result<reapi::GetChunkMappingResponse, tonic::Status>,
+    >;
+    type GetTreeStream =
+        tokio_stream::wrappers::ReceiverStream<Result<reapi::GetTreeResponse, tonic::Status>>;
+
     async fn find_missing_blobs(
         &self,
         request: tonic::Request<reapi::FindMissingBlobsRequest>,
@@ -356,7 +374,9 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         let mut responses = Vec::with_capacity(req.requests.len());
         for update in &req.requests {
             let Some(digest) = &update.digest else {
-                return Err(tonic::Status::invalid_argument("batch update without a digest"));
+                return Err(tonic::Status::invalid_argument(
+                    "batch update without a digest",
+                ));
             };
             if digest.size_bytes < 0 {
                 return Err(tonic::Status::invalid_argument(format!(
@@ -369,34 +389,30 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
             // over-cap batch).
             let store = self.shared.local_store();
             let status = match update.compressor {
-                0 => {
-                    store
-                        .cas_put(
-                            &update.data,
-                            &digest.hash,
-                            digest.size_bytes as u64,
-                            req.digest_function,
-                            &hints,
-                            now,
-                        )
-                        .await
-                        .err()
-                        .map(|e| per_blob_error(&e))
-                }
-                1 => {
-                    store
-                        .cas_put_compressed(
-                            &update.data,
-                            &digest.hash,
-                            digest.size_bytes as u64,
-                            req.digest_function,
-                            &hints,
-                            now,
-                        )
-                        .await
-                        .err()
-                        .map(|e| per_blob_error(&e))
-                }
+                0 => store
+                    .cas_put(
+                        &update.data,
+                        &digest.hash,
+                        digest.size_bytes as u64,
+                        req.digest_function,
+                        &hints,
+                        now,
+                    )
+                    .await
+                    .err()
+                    .map(|e| per_blob_error(&e)),
+                1 => store
+                    .cas_put_compressed(
+                        &update.data,
+                        &digest.hash,
+                        digest.size_bytes as u64,
+                        req.digest_function,
+                        &hints,
+                        now,
+                    )
+                    .await
+                    .err()
+                    .map(|e| per_blob_error(&e)),
                 c => Some(response_status(
                     tonic::Code::InvalidArgument,
                     format!("unsupported compressor {c}"),
@@ -408,9 +424,15 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
             });
         }
         let failed = responses.iter().filter(|r| r.status.is_some()).count();
-        tracing::debug!(stored = responses.len() - failed, failed, "batch_update_blobs done");
+        tracing::debug!(
+            stored = responses.len() - failed,
+            failed,
+            "batch_update_blobs done"
+        );
         self.shared.evict_pass().await;
-        Ok(tonic::Response::new(reapi::BatchUpdateBlobsResponse { responses }))
+        Ok(tonic::Response::new(reapi::BatchUpdateBlobsResponse {
+            responses,
+        }))
     }
 
     async fn batch_read_blobs(
@@ -430,13 +452,20 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         let now = now_unix();
         let mut responses = Vec::with_capacity(req.digests.len());
         for digest in &req.digests {
-            let response = self.read_one_blob(digest, &req.acceptable_compressors, req.digest_function, now).await;
+            let response = self
+                .read_one_blob(
+                    digest,
+                    &req.acceptable_compressors,
+                    req.digest_function,
+                    now,
+                )
+                .await;
             responses.push(response);
         }
-        Ok(tonic::Response::new(reapi::BatchReadBlobsResponse { responses }))
+        Ok(tonic::Response::new(reapi::BatchReadBlobsResponse {
+            responses,
+        }))
     }
-
-    type GetTreeStream = tokio_stream::wrappers::ReceiverStream<Result<reapi::GetTreeResponse, tonic::Status>>;
 
     async fn get_tree(
         &self,
@@ -449,10 +478,14 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         let req = request.into_inner();
         tracing::debug!(hints = %hints_summary(&hints), "get_tree");
         let Some(root) = &req.root_digest else {
-            return Err(tonic::Status::invalid_argument("get_tree without a root digest"));
+            return Err(tonic::Status::invalid_argument(
+                "get_tree without a root digest",
+            ));
         };
         if root.size_bytes < 0 || normalize_hash(&root.hash).is_none() {
-            return Err(tonic::Status::invalid_argument("malformed get_tree root digest"));
+            return Err(tonic::Status::invalid_argument(
+                "malformed get_tree root digest",
+            ));
         }
         // No paging: one response carries the whole tree. Trees that exceed
         // the cap fail rather than silently truncating (a truncated tree
@@ -466,7 +499,10 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
                 continue;
             }
             let Some(bytes) = self.tree_node(&digest, req.digest_function).await? else {
-                return Err(tonic::Status::not_found(format!("tree blob {:?} missing", digest.hash)));
+                return Err(tonic::Status::not_found(format!(
+                    "tree blob {:?} missing",
+                    digest.hash
+                )));
             };
             let directory = reapi::Directory::decode(&bytes[..])
                 .map_err(|e| tonic::Status::internal(format!("corrupt directory blob: {e}")))?;
@@ -490,7 +526,9 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
                 next_page_token: String::new(),
             }))
             .await;
-        Ok(tonic::Response::new(tokio_stream::wrappers::ReceiverStream::new(rx)))
+        Ok(tonic::Response::new(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        ))
     }
 
     async fn split_blob(
@@ -501,7 +539,9 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         if let Some((mux, backend)) = self.shared.mux_route(&hints) {
             return mux.forward_split_blob(backend, request).await;
         }
-        Err(tonic::Status::unimplemented("chunking APIs are not supported; use whole blobs"))
+        Err(tonic::Status::unimplemented(
+            "chunking APIs are not supported; use whole blobs",
+        ))
     }
 
     async fn splice_blob(
@@ -512,11 +552,10 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         if let Some((mux, backend)) = self.shared.mux_route(&hints) {
             return mux.forward_splice_blob(backend, request).await;
         }
-        Err(tonic::Status::unimplemented("chunking APIs are not supported; use whole blobs"))
+        Err(tonic::Status::unimplemented(
+            "chunking APIs are not supported; use whole blobs",
+        ))
     }
-
-    type GetChunkMappingStream =
-        tokio_stream::wrappers::ReceiverStream<Result<reapi::GetChunkMappingResponse, tonic::Status>>;
 
     async fn get_chunk_mapping(
         &self,
@@ -526,7 +565,9 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         if let Some((mux, backend)) = self.shared.mux_route(&hints) {
             return mux.forward_get_chunk_mapping(backend, request).await;
         }
-        Err(tonic::Status::unimplemented("chunking APIs are not supported; use whole blobs"))
+        Err(tonic::Status::unimplemented(
+            "chunking APIs are not supported; use whole blobs",
+        ))
     }
 
     async fn register_chunk_mapping(
@@ -537,7 +578,9 @@ impl reapi::content_addressable_storage_server::ContentAddressableStorage for Ap
         if let Some((mux, backend)) = self.shared.mux_route(&hints) {
             return mux.forward_register_chunk_mapping(backend, request).await;
         }
-        Err(tonic::Status::unimplemented("chunking APIs are not supported; use whole blobs"))
+        Err(tonic::Status::unimplemented(
+            "chunking APIs are not supported; use whole blobs",
+        ))
     }
 }
 
@@ -549,17 +592,24 @@ impl Api {
         digest_function: i32,
         now: u64,
     ) -> reapi::batch_read_blobs_response::Response {
-        let failure = |code: tonic::Code, message: String| reapi::batch_read_blobs_response::Response {
-            digest: Some(digest.clone()),
-            data: Vec::new(),
-            compressor: 0,
-            status: Some(response_status(code, message)),
-        };
+        let failure =
+            |code: tonic::Code, message: String| reapi::batch_read_blobs_response::Response {
+                digest: Some(digest.clone()),
+                data: Vec::new(),
+                compressor: 0,
+                status: Some(response_status(code, message)),
+            };
         if digest.size_bytes < 0 {
-            return failure(tonic::Code::InvalidArgument, format!("negative size for {:?}", digest.hash));
+            return failure(
+                tonic::Code::InvalidArgument,
+                format!("negative size for {:?}", digest.hash),
+            );
         }
         let Some(hash) = normalize_hash(&digest.hash) else {
-            return failure(tonic::Code::InvalidArgument, format!("malformed hash {:?}", digest.hash));
+            return failure(
+                tonic::Code::InvalidArgument,
+                format!("malformed hash {:?}", digest.hash),
+            );
         };
         let Some((function, meta)) = self.shared.local_store().cas_lookup(&hash, digest_function)
         else {
@@ -608,9 +658,16 @@ impl Api {
         // Only I/O can fail here (the blob was looked up above).
         let (path, compressor) = match want_zstd {
             true => {
-                match self.shared.local_store().cas_compressed_path_for(function, &hash, now).await {
+                match self
+                    .shared
+                    .local_store()
+                    .cas_compressed_path_for(function, &hash, now)
+                    .await
+                {
                     Ok(Some(path)) => (path, 1),
-                    Ok(None) => return failure(tonic::Code::NotFound, format!("blob {hash:?} missing")),
+                    Ok(None) => {
+                        return failure(tonic::Code::NotFound, format!("blob {hash:?} missing"));
+                    }
                     Err(StoreError::Io(e)) => {
                         return failure(tonic::Code::Internal, format!("store i/o: {e}"));
                     }
@@ -647,7 +704,8 @@ impl Api {
         let Some(hash) = normalize_hash(&digest.hash) else {
             return Ok(None);
         };
-        let Some((function, meta)) = self.shared.local_store().cas_lookup(&hash, digest_function) else {
+        let Some((function, meta)) = self.shared.local_store().cas_lookup(&hash, digest_function)
+        else {
             return Ok(None);
         };
         if meta.size_bytes != digest.size_bytes as u64 {
@@ -680,7 +738,9 @@ impl reapi::action_cache_server::ActionCache for Api {
         }
         let req = request.into_inner();
         let Some(action_digest) = &req.action_digest else {
-            return Err(tonic::Status::invalid_argument("get_action_result without a digest"));
+            return Err(tonic::Status::invalid_argument(
+                "get_action_result without a digest",
+            ));
         };
         tracing::debug!(hash = %action_digest.hash, hints = %hints_summary(&hints), "get_action_result");
         let Some(hash) = normalize_hash(&action_digest.hash) else {
@@ -689,7 +749,11 @@ impl reapi::action_cache_server::ActionCache for Api {
         // NOTE: inline_stdout/inline_stderr/inline_output_files are ignored:
         // the stored result is returned verbatim and clients fetch output
         // blobs themselves (inlining is a SHOULD, and every client falls back).
-        let Some((function, _)) = self.shared.local_store().ac_lookup(&hash, req.digest_function) else {
+        let Some((function, _)) = self
+            .shared
+            .local_store()
+            .ac_lookup(&hash, req.digest_function)
+        else {
             tracing::debug!("get_action_result miss");
             return Err(tonic::Status::not_found("action result missing"));
         };
@@ -739,11 +803,15 @@ impl reapi::action_cache_server::ActionCache for Api {
         }
         let req = request.into_inner();
         let Some(action_digest) = &req.action_digest else {
-            return Err(tonic::Status::invalid_argument("update_action_result without a digest"));
+            return Err(tonic::Status::invalid_argument(
+                "update_action_result without a digest",
+            ));
         };
         tracing::debug!(hash = %action_digest.hash, hints = %hints_summary(&hints), "update_action_result");
         let Some(action_result) = req.action_result else {
-            return Err(tonic::Status::invalid_argument("update_action_result without a result"));
+            return Err(tonic::Status::invalid_argument(
+                "update_action_result without a result",
+            ));
         };
         let mut bytes = Vec::new();
         action_result
@@ -751,7 +819,13 @@ impl reapi::action_cache_server::ActionCache for Api {
             .map_err(|e| tonic::Status::internal(format!("encode action result: {e}")))?;
         self.shared
             .local_store()
-            .ac_put(&action_digest.hash, req.digest_function, &bytes, &hints, now_unix())
+            .ac_put(
+                &action_digest.hash,
+                req.digest_function,
+                &bytes,
+                &hints,
+                now_unix(),
+            )
             .await
             .map_err(store_status)?;
         self.shared.evict_pass().await;
@@ -793,7 +867,9 @@ impl reapi::execution_server::Execution for Api {
             .map_err(|_| tonic::Status::internal("execution shut down"))?;
         let response = crate::execute::run(&self.shared, &hints, request.into_inner()).await?;
         tracing::debug!(cached = response.cached_result, "execute done");
-        Ok(tonic::Response::new(single(done_operation(&action, response))))
+        Ok(tonic::Response::new(single(done_operation(
+            &action, response,
+        ))))
     }
 
     async fn wait_execution(
@@ -822,8 +898,9 @@ fn done_operation(
     longrunning::Operation {
         name: format!("reapid/{}", action_digest.hash),
         metadata: Some(prost_types::Any {
-            type_url: "type.googleapis.com/build.bazel.remote.execution.v2.ExecuteOperationMetadata"
-                .to_string(),
+            type_url:
+                "type.googleapis.com/build.bazel.remote.execution.v2.ExecuteOperationMetadata"
+                    .to_string(),
             value: {
                 let mut metadata_bytes = Vec::new();
                 reapi::ExecuteOperationMetadata {
@@ -882,9 +959,10 @@ impl reapi::capabilities_server::Capabilities for Api {
                 // Absolute symlinks in cached results are the executor's
                 // problem; permitting them keeps cacheable results cacheable.
                 symlink_absolute_path_strategy: 2, // Allowed
-                supported_compressors: vec![1], // Zstd
+                supported_compressors: vec![1],    // Zstd
                 supported_batch_update_compressors: vec![1], // Zstd
-                max_cas_blob_size_bytes: self.shared.config.max_blob_bytes.min(i64::MAX as u64) as i64,
+                max_cas_blob_size_bytes: self.shared.config.max_blob_bytes.min(i64::MAX as u64)
+                    as i64,
                 split_blob_support: false,
                 splice_blob_support: false,
                 fast_cdc_2020_params: None,
@@ -922,7 +1000,8 @@ impl reapi::capabilities_server::Capabilities for Api {
 
 #[tonic::async_trait]
 impl bytestream::byte_stream_server::ByteStream for Api {
-    type ReadStream = tokio_stream::wrappers::ReceiverStream<Result<bytestream::ReadResponse, tonic::Status>>;
+    type ReadStream =
+        tokio_stream::wrappers::ReceiverStream<Result<bytestream::ReadResponse, tonic::Status>>;
 
     async fn read(
         &self,
@@ -936,14 +1015,22 @@ impl bytestream::byte_stream_server::ByteStream for Api {
         tracing::debug!(resource = %req.resource_name, hints = %hints_summary(&hints), "read");
         let resource = parse_resource_name(&req.resource_name)?;
         if resource.upload_id.is_some() {
-            return Err(tonic::Status::invalid_argument("cannot read an uploads/ resource"));
+            return Err(tonic::Status::invalid_argument(
+                "cannot read an uploads/ resource",
+            ));
         }
         let now = now_unix();
         let Some((function, meta)) = self.shared.local_store().cas_lookup(&resource.hash, 0) else {
-            return Err(tonic::Status::not_found(format!("blob {:?} missing", resource.hash)));
+            return Err(tonic::Status::not_found(format!(
+                "blob {:?} missing",
+                resource.hash
+            )));
         };
         if meta.size_bytes != resource.size_bytes {
-            return Err(tonic::Status::not_found(format!("blob {:?} missing", resource.hash)));
+            return Err(tonic::Status::not_found(format!(
+                "blob {:?} missing",
+                resource.hash
+            )));
         }
         if req.read_offset < 0 || req.read_offset as u64 > meta.size_bytes {
             return Err(tonic::Status::out_of_range("read_offset past end of blob"));
@@ -961,9 +1048,13 @@ impl bytestream::byte_stream_server::ByteStream for Api {
         if meta.size_bytes == 0 {
             let (tx, rx) = tokio::sync::mpsc::channel(1);
             if resource.compressed {
-                let _ = tx.send(Ok(bytestream::ReadResponse { data: zstd_empty() })).await;
+                let _ = tx
+                    .send(Ok(bytestream::ReadResponse { data: zstd_empty() }))
+                    .await;
             }
-            return Ok(tonic::Response::new(tokio_stream::wrappers::ReceiverStream::new(rx)));
+            return Ok(tonic::Response::new(
+                tokio_stream::wrappers::ReceiverStream::new(rx),
+            ));
         }
         let path = match resource.compressed {
             true => self
@@ -973,7 +1064,10 @@ impl bytestream::byte_stream_server::ByteStream for Api {
                 .await
                 .map_err(store_status)?
                 .ok_or_else(|| tonic::Status::not_found("blob missing"))?,
-            false => self.shared.local_store().cas_data_path(function, &resource.hash),
+            false => self
+                .shared
+                .local_store()
+                .cas_data_path(function, &resource.hash),
         };
         // Best-effort like every other read path: a sidecar hiccup must not
         // fail a read of bytes that exist.
@@ -1006,14 +1100,20 @@ impl bytestream::byte_stream_server::ByteStream for Api {
             let mut file = match tokio::fs::File::open(&path).await {
                 Ok(file) => file,
                 Err(e) => {
-                    let _ = tx.send(Err(tonic::Status::internal(format!("store i/o: {e}")))).await;
+                    let _ = tx
+                        .send(Err(tonic::Status::internal(format!("store i/o: {e}"))))
+                        .await;
                     return;
                 }
             };
             if req.read_offset != 0
-                && let Err(e) = file.seek(std::io::SeekFrom::Start(req.read_offset as u64)).await
+                && let Err(e) = file
+                    .seek(std::io::SeekFrom::Start(req.read_offset as u64))
+                    .await
             {
-                let _ = tx.send(Err(tonic::Status::internal(format!("store i/o: {e}")))).await;
+                let _ = tx
+                    .send(Err(tonic::Status::internal(format!("store i/o: {e}"))))
+                    .await;
                 return;
             }
             let mut buf = vec![0u8; 64 * 1024];
@@ -1022,7 +1122,9 @@ impl bytestream::byte_stream_server::ByteStream for Api {
                 let n = match file.read(&mut buf[..want]).await {
                     Ok(n) => n,
                     Err(e) => {
-                        let _ = tx.send(Err(tonic::Status::internal(format!("store i/o: {e}")))).await;
+                        let _ = tx
+                            .send(Err(tonic::Status::internal(format!("store i/o: {e}"))))
+                            .await;
                         return;
                     }
                 };
@@ -1030,12 +1132,20 @@ impl bytestream::byte_stream_server::ByteStream for Api {
                     break;
                 }
                 remaining -= n as u64;
-                if tx.send(Ok(bytestream::ReadResponse { data: buf[..n].to_vec() })).await.is_err() {
+                if tx
+                    .send(Ok(bytestream::ReadResponse {
+                        data: buf[..n].to_vec(),
+                    }))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
         });
-        Ok(tonic::Response::new(tokio_stream::wrappers::ReceiverStream::new(rx)))
+        Ok(tonic::Response::new(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        ))
     }
 
     async fn write(
@@ -1048,14 +1158,17 @@ impl bytestream::byte_stream_server::ByteStream for Api {
         }
         let mut stream = request.into_inner();
         // The first message carries the resource name and opens the upload.
-        let first = match stream.message().await.map_err(|e| {
-            tonic::Status::unknown(format!("write stream failed: {}", e.message()))
-        })? {
-            Some(first) => first,
-            None => return Err(tonic::Status::invalid_argument("empty write stream")),
-        };
+        let first =
+            match stream.message().await.map_err(|e| {
+                tonic::Status::unknown(format!("write stream failed: {}", e.message()))
+            })? {
+                Some(first) => first,
+                None => return Err(tonic::Status::invalid_argument("empty write stream")),
+            };
         if first.resource_name.is_empty() {
-            return Err(tonic::Status::invalid_argument("first write lacks a resource name"));
+            return Err(tonic::Status::invalid_argument(
+                "first write lacks a resource name",
+            ));
         }
         let resource = parse_resource_name(&first.resource_name)?;
         tracing::debug!(
@@ -1096,7 +1209,9 @@ impl bytestream::byte_stream_server::ByteStream for Api {
         loop {
             if !request.resource_name.is_empty() && request.resource_name != first_resource_name {
                 self.shared.local_store().upload_abort(&id).await;
-                return Err(tonic::Status::invalid_argument("resource name changed mid-write"));
+                return Err(tonic::Status::invalid_argument(
+                    "resource name changed mid-write",
+                ));
             }
             if request.write_offset < 0 {
                 self.shared.local_store().upload_abort(&id).await;
@@ -1127,8 +1242,12 @@ impl bytestream::byte_stream_server::ByteStream for Api {
                             committed_size: committed as i64,
                         }));
                     }
-                    let (_, total) =
-                        self.shared.local_store().upload_finish(&id, now_unix()).await.map_err(store_status)?;
+                    let (_, total) = self
+                        .shared
+                        .local_store()
+                        .upload_finish(&id, now_unix())
+                        .await
+                        .map_err(store_status)?;
                     tracing::debug!(bytes = total, "write committed");
                     self.shared.evict_pass().await;
                     return Ok(tonic::Response::new(bytestream::WriteResponse {
@@ -1185,7 +1304,10 @@ pub fn frame_bytes(max_batch_bytes: u64) -> usize {
 }
 
 /// Serve all five APIs on an already-bound listener until it fails.
-pub async fn serve(listener: tokio::net::TcpListener, shared: Arc<Shared>) -> Result<(), tonic::transport::Error> {
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    shared: Arc<Shared>,
+) -> Result<(), tonic::transport::Error> {
     let frame = frame_bytes(shared.config.max_batch_bytes);
     let api = Api::new(shared);
     tonic::transport::Server::builder()
@@ -1238,11 +1360,15 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_resource_name(&format!("main/blobs/{hash}/3")).unwrap().upload_id,
+            parse_resource_name(&format!("main/blobs/{hash}/3"))
+                .unwrap()
+                .upload_id,
             None
         );
         assert_eq!(
-            parse_resource_name(&format!("a/b/c/blobs/{hash}/3")).unwrap().size_bytes,
+            parse_resource_name(&format!("a/b/c/blobs/{hash}/3"))
+                .unwrap()
+                .size_bytes,
             3
         );
         // Resumable uploads.
@@ -1256,12 +1382,13 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_resource_name(&format!("main/uploads/uuid-1/blobs/{hash}/3")).unwrap().upload_id,
+            parse_resource_name(&format!("main/uploads/uuid-1/blobs/{hash}/3"))
+                .unwrap()
+                .upload_id,
             Some("uuid-1".to_string())
         );
         // Compressed forms.
-        let compressed =
-            parse_resource_name(&format!("compressed-blobs/zstd/{hash}/3")).unwrap();
+        let compressed = parse_resource_name(&format!("compressed-blobs/zstd/{hash}/3")).unwrap();
         assert!(compressed.compressed && compressed.upload_id.is_none());
         let compressed_up =
             parse_resource_name(&format!("uploads/u/compressed-blobs/zstd/{hash}/3")).unwrap();
@@ -1269,7 +1396,9 @@ mod tests {
         assert_eq!(compressed_up.upload_id.as_deref(), Some("u"));
         // Uppercase hashes normalize.
         assert_eq!(
-            parse_resource_name(&format!("blobs/{}/3", hash.to_uppercase())).unwrap().hash,
+            parse_resource_name(&format!("blobs/{}/3", hash.to_uppercase()))
+                .unwrap()
+                .hash,
             hash
         );
         // Malformed.

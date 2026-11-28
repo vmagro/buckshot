@@ -21,13 +21,17 @@
 //! into `--github-output` -- this is what the `rust/clippy` action runs.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Stdio;
 
 use anyhow::Context;
 use clap::Args;
 
-use crate::ci::{Scm, project_root, resolve_buck2};
+use crate::ci::Scm;
+use crate::ci::project_root;
+use crate::ci::resolve_buck2;
 
 #[derive(Args)]
 pub struct ClippyArgs {
@@ -216,8 +220,8 @@ fn load_reports(pairs: &[(String, PathBuf)]) -> anyhow::Result<Vec<TargetReport>
 /// One JSON diagnostic object per line. Malformed lines warn and are
 /// skipped; an unreadable file is a hard error.
 fn read_diagnostics(path: &Path) -> anyhow::Result<Vec<Diagnostic>> {
-    let body = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let body =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut diagnostics = Vec::new();
     for line in body.lines() {
         let line = line.trim();
@@ -447,18 +451,26 @@ struct PrContext {
 }
 
 fn pr_context() -> Option<PrContext> {
-    let repo = std::env::var("GH_REPOSITORY").ok().filter(|s| !s.is_empty())?;
+    let repo = std::env::var("GH_REPOSITORY")
+        .ok()
+        .filter(|s| !s.is_empty())?;
     if std::env::var("GH_EVENT_NAME").as_deref() == Ok("pull_request") {
         // The tested commit on PR events is the PR head: the default
         // merge-commit checkout is not part of the PR, so review
         // comments must name the head SHA, not `github.sha`.
-        let number = std::env::var("GH_PR_NUMBER").ok().filter(|s| !s.is_empty())?;
-        let sha = std::env::var("GH_HEAD_SHA").ok().filter(|s| !s.is_empty())?;
+        let number = std::env::var("GH_PR_NUMBER")
+            .ok()
+            .filter(|s| !s.is_empty())?;
+        let sha = std::env::var("GH_HEAD_SHA")
+            .ok()
+            .filter(|s| !s.is_empty())?;
         return Some(PrContext { repo, number, sha });
     }
     // Pushes (and manual runs) have no PR number in the event: comment
     // only when exactly one open PR contains the pushed SHA.
-    let sha = std::env::var("GH_HEAD_SHA").ok().filter(|s| !s.is_empty())?;
+    let sha = std::env::var("GH_HEAD_SHA")
+        .ok()
+        .filter(|s| !s.is_empty())?;
     let pulls = gh_api(&[
         format!("repos/{repo}/commits/{sha}/pulls"),
         "--jq".to_string(),
@@ -483,7 +495,11 @@ fn pr_context() -> Option<PrContext> {
 /// zero means a bare push, several means ambiguous.
 fn pick_associated_pr(pulls: &serde_json::Value) -> Option<u64> {
     let numbers: Vec<u64> = serde_json::from_value(pulls.clone()).ok()?;
-    if numbers.len() == 1 { Some(numbers[0]) } else { None }
+    if numbers.len() == 1 {
+        Some(numbers[0])
+    } else {
+        None
+    }
 }
 
 /// `gh api ...`, returning parsed JSON or None on any failure
@@ -567,7 +583,10 @@ fn already_commented(comments: &[ExistingComment], path: &str, line: usize, code
     comments.iter().any(|comment| {
         comment.path.as_deref() == Some(path)
             && comment.line == Some(line)
-            && comment.body.as_deref().is_some_and(|body| body.contains(&marker))
+            && comment
+                .body
+                .as_deref()
+                .is_some_and(|body| body.contains(&marker))
     })
 }
 
@@ -843,15 +862,11 @@ mod tests {
 
     #[test]
     fn error_levels_gate_and_malformed_lines_skip() {
-        let error = parse_diagnostic_line(
-            &diagnostic_json("error", "a.rs", 0, 1, None, None),
-        )
-        .unwrap();
+        let error =
+            parse_diagnostic_line(&diagnostic_json("error", "a.rs", 0, 1, None, None)).unwrap();
         assert_eq!(error.level, "error");
-        let warning = parse_diagnostic_line(
-            &diagnostic_json("warning", "a.rs", 0, 1, None, None),
-        )
-        .unwrap();
+        let warning =
+            parse_diagnostic_line(&diagnostic_json("warning", "a.rs", 0, 1, None, None)).unwrap();
         assert_eq!(warning.level, "warning");
         assert!(parse_diagnostic_line("not json").is_none());
         assert!(parse_diagnostic_line("").is_none());
@@ -860,28 +875,48 @@ mod tests {
     #[test]
     fn only_machine_applicable_plain_spans_collect() {
         let diags = vec![
-            parse_diagnostic_line(
-                &diagnostic_json("error", "a.rs", 0, 1, Some("b"), Some("MachineApplicable")),
-            )
+            parse_diagnostic_line(&diagnostic_json(
+                "error",
+                "a.rs",
+                0,
+                1,
+                Some("b"),
+                Some("MachineApplicable"),
+            ))
             .unwrap(),
             // MaybeIncorrect stays manual.
-            parse_diagnostic_line(
-                &diagnostic_json("warning", "a.rs", 2, 3, Some("c"), Some("MaybeIncorrect")),
-            )
+            parse_diagnostic_line(&diagnostic_json(
+                "warning",
+                "a.rs",
+                2,
+                3,
+                Some("c"),
+                Some("MaybeIncorrect"),
+            ))
             .unwrap(),
             // Macro expansions are never touched.
             {
-                let mut raw: serde_json::Value = serde_json::from_str(
-                    &diagnostic_json("error", "a.rs", 4, 5, Some("d"), Some("MachineApplicable")),
-                )
+                let mut raw: serde_json::Value = serde_json::from_str(&diagnostic_json(
+                    "error",
+                    "a.rs",
+                    4,
+                    5,
+                    Some("d"),
+                    Some("MachineApplicable"),
+                ))
                 .unwrap();
                 raw["spans"][0]["expansion"] = serde_json::json!({"span": null});
                 parse_diagnostic_line(&raw.to_string()).unwrap()
             },
             // No replacement, nothing to apply.
-            parse_diagnostic_line(
-                &diagnostic_json("error", "a.rs", 6, 7, None, Some("MachineApplicable")),
-            )
+            parse_diagnostic_line(&diagnostic_json(
+                "error",
+                "a.rs",
+                6,
+                7,
+                None,
+                Some("MachineApplicable"),
+            ))
             .unwrap(),
         ];
         let replacements = collect_replacements(&diags);
@@ -960,13 +995,9 @@ mod tests {
         assert_eq!(cli.args.output, Output::Github);
         assert!(!cli.args.inline_comments);
         assert!(TestCli::try_parse_from(["clippy", "--output", "json", "t//:t"]).is_err());
-        let cli = TestCli::try_parse_from([
-            "clippy",
-            "--github-output",
-            "/tmp/outputs.txt",
-            "t//:t",
-        ])
-        .unwrap();
+        let cli =
+            TestCli::try_parse_from(["clippy", "--github-output", "/tmp/outputs.txt", "t//:t"])
+                .unwrap();
         assert_eq!(
             cli.args.github_output,
             Some(PathBuf::from("/tmp/outputs.txt"))
@@ -997,7 +1028,11 @@ mod tests {
         let located = parse_diagnostic_line(&located_json(Some("clippy::x"), 3, 5)).unwrap();
         assert_eq!(error_code(&located), "clippy::x");
         assert_eq!(
-            annotation(error_code(&located), &located.message, error_location(&located)),
+            annotation(
+                error_code(&located),
+                &located.message,
+                error_location(&located)
+            ),
             "::error file=a.rs,line=3,endLine=5,title=clippy::x::a 100%25 broken%0Athing",
         );
         let spanless = Diagnostic {
@@ -1010,7 +1045,11 @@ mod tests {
         };
         assert_eq!(error_code(&spanless), "clippy");
         assert_eq!(
-            annotation(error_code(&spanless), &spanless.message, error_location(&spanless)),
+            annotation(
+                error_code(&spanless),
+                &spanless.message,
+                error_location(&spanless)
+            ),
             "::error title=clippy::boom",
         );
     }
@@ -1091,10 +1130,7 @@ mod tests {
     #[test]
     fn multibyte_boundaries_skip() {
         // "é" is two bytes; byte 1 is not a character boundary.
-        let (fixed, applied, skipped) = apply_replacements(
-            "aé",
-            &[replacement("f.rs", 1, 2, "e")],
-        );
+        let (fixed, applied, skipped) = apply_replacements("aé", &[replacement("f.rs", 1, 2, "e")]);
         assert_eq!(fixed, "aé");
         assert_eq!((applied, skipped), (0, 1));
     }

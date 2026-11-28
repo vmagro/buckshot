@@ -174,7 +174,12 @@ mod tests {
 
     #[test]
     fn loads_are_fully_qualified() {
-        let out = render_buck_file(&[pkg("left-pad", "left-pad", "left-pad")], "third-party/npm/package-lock.json", None, false);
+        let out = render_buck_file(
+            &[pkg("left-pad", "left-pad", "left-pad")],
+            "third-party/npm/package-lock.json",
+            None,
+            false,
+        );
         assert!(out.contains("load(\"@buckshot//third-party/npm:defs.bzl\", \"npm_archive\")"));
         assert!(!out.contains("load(\":defs.bzl\""));
         assert!(!out.contains("node_modules_tree"));
@@ -186,14 +191,20 @@ mod tests {
     fn emit_tree_adds_dict_and_target() {
         let out = render_buck_file(
             &[
-                pkg("unplugin/node_modules/picomatch", "unplugin+picomatch", "picomatch"),
+                pkg(
+                    "unplugin/node_modules/picomatch",
+                    "unplugin+picomatch",
+                    "picomatch",
+                ),
                 pkg("left-pad", "left-pad", "left-pad"),
             ],
             "third-party/npm/package-lock.json",
             Some("node_modules"),
             false,
         );
-        assert!(out.contains("load(\"@buckshot//node:node_modules_tree.bzl\", \"node_modules_tree\")"));
+        assert!(
+            out.contains("load(\"@buckshot//node:node_modules_tree.bzl\", \"node_modules_tree\")")
+        );
         assert!(out.contains("ALL_NPM_PACKAGES = {"));
         assert!(out.contains("\"left-pad\": \":left-pad\","));
         assert!(out.contains("\"unplugin/node_modules/picomatch\": \":unplugin+picomatch\","));
@@ -215,8 +226,7 @@ mod tests {
             "@rollup+rollup-darwin-arm64",
             "@rollup/rollup-darwin-arm64",
         );
-        leaf.compatible_with =
-            vec!["buckshot//third-party/npm/platform:darwin-arm64".to_string()];
+        leaf.compatible_with = vec!["buckshot//third-party/npm/platform:darwin-arm64".to_string()];
         let pkgs = [parent, leaf];
 
         let out = render_buck_file(&pkgs, "third-party/npm/package-lock.json", None, false);

@@ -82,12 +82,9 @@ async fn run_prune(args: PruneArgs) -> anyhow::Result<()> {
             "--since {since_secs} is in the future; refusing to prune"
         ));
     }
-    let stats =
-        reapi_cache::prune::prune_untouched(&args.store_dir, since, args.dry_run)
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!("prune {}: {e}", args.store_dir.display())
-            })?;
+    let stats = reapi_cache::prune::prune_untouched(&args.store_dir, since, args.dry_run)
+        .await
+        .map_err(|e| anyhow::anyhow!("prune {}: {e}", args.store_dir.display()))?;
     println!(
         "reapid prune{} {}: scanned {} entries, kept {}, removed {}, freed {} bytes (since {since_secs} from {source})",
         if args.dry_run { " (dry run)" } else { "" },
@@ -126,7 +123,11 @@ async fn run_serve(config: &std::path::Path) -> anyhow::Result<()> {
             )
             .await
             .map_err(|e| anyhow::anyhow!("open store: {e}"))?;
-            tracing::info!(entries = store.len(), bytes = store.total_bytes(), "store ready");
+            tracing::info!(
+                entries = store.len(),
+                bytes = store.total_bytes(),
+                "store ready"
+            );
             Some(store)
         }
         None => {

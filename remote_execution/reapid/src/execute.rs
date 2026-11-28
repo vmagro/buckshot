@@ -47,17 +47,25 @@
 
 #![allow(deprecated)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use prost::Message;
 
-use crate::digest::{normalize_hash, DigestFunction};
-use crate::services::{now_unix, Shared};
-use crate::store::{EntryKey, EntryKind, Hints, Store};
+use crate::digest::DigestFunction;
+use crate::digest::normalize_hash;
+use crate::services::Shared;
+use crate::services::now_unix;
+use crate::store::EntryKey;
+use crate::store::EntryKind;
+use crate::store::Hints;
+use crate::store::Store;
 
 /// Stdout/stderr at or under this size is inlined in the `ActionResult`;
 /// larger output is stored in CAS and referenced by digest.
@@ -300,7 +308,9 @@ fn touch_input(store: &Store, digest: &reapi::Digest, proto_function: i32) {
         return;
     };
     let functions: Vec<DigestFunction> = if proto_function != 0 {
-        DigestFunction::from_proto(proto_function).into_iter().collect()
+        DigestFunction::from_proto(proto_function)
+            .into_iter()
+            .collect()
     } else {
         DigestFunction::by_hex_len(hash.len()).to_vec()
     };
@@ -626,14 +636,14 @@ async fn run_action(
                 return Ok(failed(
                     tonic::Code::FailedPrecondition,
                     format!("declared output {rel:?} missing"),
-                ))
+                ));
             }
         };
         let file_type = meta.file_type();
         if file_type.is_symlink() {
-            let target = tokio::fs::read_link(&path).await.map_err(|e| {
-                tonic::Status::internal(format!("output readlink failed: {e}"))
-            })?;
+            let target = tokio::fs::read_link(&path)
+                .await
+                .map_err(|e| tonic::Status::internal(format!("output readlink failed: {e}")))?;
             output_symlinks.push(reapi::OutputSymlink {
                 path: rel,
                 target: target.to_string_lossy().into_owned(),
@@ -643,7 +653,13 @@ async fn run_action(
             let mut children = Vec::new();
             let mut seen = BTreeSet::new();
             let (root_proto, root_digest) = Box::pin(build_tree(
-                store, out_function, &path, hints, now, &mut children, &mut seen,
+                store,
+                out_function,
+                &path,
+                hints,
+                now,
+                &mut children,
+                &mut seen,
             ))
             .await?;
             let mut tree_bytes = Vec::new();
@@ -687,8 +703,10 @@ async fn run_action(
         }
     }
 
-    let (stdout_raw, stdout_digest) = inline_or_store(store, out_function, stdout, hints, now).await?;
-    let (stderr_raw, stderr_digest) = inline_or_store(store, out_function, stderr, hints, now).await?;
+    let (stdout_raw, stdout_digest) =
+        inline_or_store(store, out_function, stdout, hints, now).await?;
+    let (stderr_raw, stderr_digest) =
+        inline_or_store(store, out_function, stderr, hints, now).await?;
     Ok(reapi::ExecuteResponse {
         result: Some(reapi::ActionResult {
             output_files,
@@ -717,7 +735,10 @@ async fn run_action(
             }),
         }),
         cached_result: false,
-        status: Some(crate::services::response_status(tonic::Code::Ok, String::new())),
+        status: Some(crate::services::response_status(
+            tonic::Code::Ok,
+            String::new(),
+        )),
         server_logs: Default::default(),
         message: String::new(),
     })
@@ -757,9 +778,10 @@ pub async fn run(
     hints: &Hints,
     req: reapi::ExecuteRequest,
 ) -> Result<reapi::ExecuteResponse, tonic::Status> {
-    let action_digest = req.action_digest.as_ref().ok_or_else(|| {
-        tonic::Status::invalid_argument("execute without an action digest")
-    })?;
+    let action_digest = req
+        .action_digest
+        .as_ref()
+        .ok_or_else(|| tonic::Status::invalid_argument("execute without an action digest"))?;
     if action_digest.size_bytes < 0 {
         return Err(tonic::Status::invalid_argument("negative action size"));
     }
@@ -824,29 +846,32 @@ pub async fn run(
         hash: action_hash.clone(),
         size_bytes: action_digest.size_bytes,
     };
-    let action_bytes = match fetch_blob(store, &action_digest_proto, proto_function, &mut missing).await? {
-        Some(bytes) => bytes,
-        None => {
-            return Err(tonic::Status::failed_precondition(format!(
-                "missing inputs: {}",
-                missing.join(", ")
-            )))
-        }
-    };
+    let action_bytes =
+        match fetch_blob(store, &action_digest_proto, proto_function, &mut missing).await? {
+            Some(bytes) => bytes,
+            None => {
+                return Err(tonic::Status::failed_precondition(format!(
+                    "missing inputs: {}",
+                    missing.join(", ")
+                )));
+            }
+        };
     let action = reapi::Action::decode(&action_bytes[..])
         .map_err(|_| tonic::Status::invalid_argument("action does not decode"))?;
-    let command_digest = action.command_digest.as_ref().ok_or_else(|| {
-        tonic::Status::invalid_argument("action without a command digest")
-    })?;
-    let command_bytes = match fetch_blob(store, command_digest, proto_function, &mut missing).await? {
-        Some(bytes) => bytes,
-        None => {
-            return Err(tonic::Status::failed_precondition(format!(
-                "missing inputs: {}",
-                missing.join(", ")
-            )))
-        }
-    };
+    let command_digest = action
+        .command_digest
+        .as_ref()
+        .ok_or_else(|| tonic::Status::invalid_argument("action without a command digest"))?;
+    let command_bytes =
+        match fetch_blob(store, command_digest, proto_function, &mut missing).await? {
+            Some(bytes) => bytes,
+            None => {
+                return Err(tonic::Status::failed_precondition(format!(
+                    "missing inputs: {}",
+                    missing.join(", ")
+                )));
+            }
+        };
     let command = reapi::Command::decode(&command_bytes[..])
         .map_err(|_| tonic::Status::invalid_argument("command does not decode"))?;
 
@@ -898,9 +923,10 @@ async fn execute_inner(
     exec_root: &Path,
 ) -> Result<reapi::ExecuteResponse, tonic::Status> {
     let store = shared.local_store();
-    let argv0 = command.arguments.first().ok_or_else(|| {
-        tonic::Status::invalid_argument("command has no argv")
-    })?;
+    let argv0 = command
+        .arguments
+        .first()
+        .ok_or_else(|| tonic::Status::invalid_argument("command has no argv"))?;
 
     // Working directory, relative to the input root (empty means root).
     let cwd = if command.working_directory.is_empty() {
@@ -922,7 +948,14 @@ async fn execute_inner(
         tokio::fs::create_dir_all(exec_root)
             .await
             .map_err(|e| tonic::Status::internal(format!("staging root failed: {e}")))?;
-        Box::pin(stage_dir(store, proto_function, root, exec_root, &mut missing)).await?;
+        Box::pin(stage_dir(
+            store,
+            proto_function,
+            root,
+            exec_root,
+            &mut missing,
+        ))
+        .await?;
     }
     if !missing.is_empty() {
         return Err(tonic::Status::failed_precondition(format!(
@@ -943,9 +976,8 @@ async fn execute_inner(
 
     // Prepare the sandbox ahead of time: every lookup and canonicalization
     // happens here in the parent, so the child only applies enforcement.
-    let sandbox = crate::sandbox::prepare(exec_root, program.as_path()).map_err(|e| {
-        tonic::Status::internal(format!("sandbox prepare failed: {e}"))
-    })?;
+    let sandbox = crate::sandbox::prepare(exec_root, program.as_path())
+        .map_err(|e| tonic::Status::internal(format!("sandbox prepare failed: {e}")))?;
 
     let response = run_action(
         store,
@@ -985,9 +1017,7 @@ async fn execute_inner(
             store
                 .ac_put(action_hash, proto_function, &bytes, hints, now)
                 .await
-                .map_err(|e| {
-                    tonic::Status::internal(format!("action cache store failed: {e}"))
-                })?;
+                .map_err(|e| tonic::Status::internal(format!("action cache store failed: {e}")))?;
         }
         // Evict now: like every other mutating RPC, the store converges
         // before this call returns.

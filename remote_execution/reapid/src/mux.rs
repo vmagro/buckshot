@@ -66,7 +66,9 @@ fn backend_error(name: &str, status: tonic::Status) -> tonic::Status {
 /// absent: the mux answers those locally.
 #[derive(Clone)]
 struct Clients {
-    cas: reapi::content_addressable_storage_client::ContentAddressableStorageClient<tonic::transport::Channel>,
+    cas: reapi::content_addressable_storage_client::ContentAddressableStorageClient<
+        tonic::transport::Channel,
+    >,
     ac: reapi::action_cache_client::ActionCacheClient<tonic::transport::Channel>,
     bs: bytestream::byte_stream_client::ByteStreamClient<tonic::transport::Channel>,
     ex: reapi::execution_client::ExecutionClient<tonic::transport::Channel>,
@@ -234,7 +236,9 @@ impl Mux {
         }
         if let Some(id) = invocation {
             if state.pins.len() >= MAX_PINS {
-                state.pins.retain(|_, pin| pin.last_seen.elapsed() < PIN_PRUNE_AFTER);
+                state
+                    .pins
+                    .retain(|_, pin| pin.last_seen.elapsed() < PIN_PRUNE_AFTER);
             }
             state.pins.insert(
                 id.to_string(),
@@ -343,8 +347,8 @@ impl Mux {
     where
         F: FnOnce(tonic::Request<Req>) -> Fut,
         Fut: std::future::Future<
-            Output = Result<tonic::Response<tonic::Streaming<Resp>>, tonic::Status>,
-        >,
+                Output = Result<tonic::Response<tonic::Streaming<Resp>>, tonic::Status>,
+            >,
         Resp: Send + 'static,
     {
         let name = self.backend_name(index);
@@ -379,7 +383,9 @@ impl Mux {
                 }
             }
         });
-        Ok(tonic::Response::new(tokio_stream::wrappers::ReceiverStream::new(rx)))
+        Ok(tonic::Response::new(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        ))
     }
 
     /// Forward one client-streaming RPC. The inbound stream is bridged
@@ -423,8 +429,7 @@ impl Mux {
                 }
             }
         });
-        let mut outbound =
-            tonic::Request::new(tokio_stream::wrappers::ReceiverStream::new(rx));
+        let mut outbound = tonic::Request::new(tokio_stream::wrappers::ReceiverStream::new(rx));
         *outbound.metadata_mut() = metadata;
         *outbound.extensions_mut() = extensions;
         let response = match call(outbound).await {
@@ -489,12 +494,16 @@ impl Mux {
         index: usize,
         request: tonic::Request<reapi::GetTreeRequest>,
     ) -> Result<
-        tonic::Response<tokio_stream::wrappers::ReceiverStream<Result<reapi::GetTreeResponse, tonic::Status>>>,
+        tonic::Response<
+            tokio_stream::wrappers::ReceiverStream<Result<reapi::GetTreeResponse, tonic::Status>>,
+        >,
         tonic::Status,
     > {
         let mut client = self.clients(index).cas;
-        self.server_stream(index, "get_tree", request, |request| client.get_tree(request))
-            .await
+        self.server_stream(index, "get_tree", request, |request| {
+            client.get_tree(request)
+        })
+        .await
     }
 
     pub async fn forward_split_blob(
@@ -503,8 +512,10 @@ impl Mux {
         request: tonic::Request<reapi::SplitBlobRequest>,
     ) -> Result<tonic::Response<reapi::SplitBlobResponse>, tonic::Status> {
         let mut client = self.clients(index).cas;
-        self.unary(index, "split_blob", request, |request| client.split_blob(request))
-            .await
+        self.unary(index, "split_blob", request, |request| {
+            client.split_blob(request)
+        })
+        .await
     }
 
     pub async fn forward_splice_blob(
@@ -513,8 +524,10 @@ impl Mux {
         request: tonic::Request<reapi::SpliceBlobRequest>,
     ) -> Result<tonic::Response<reapi::SpliceBlobResponse>, tonic::Status> {
         let mut client = self.clients(index).cas;
-        self.unary(index, "splice_blob", request, |request| client.splice_blob(request))
-            .await
+        self.unary(index, "splice_blob", request, |request| {
+            client.splice_blob(request)
+        })
+        .await
     }
 
     pub async fn forward_get_chunk_mapping(
@@ -523,7 +536,9 @@ impl Mux {
         request: tonic::Request<reapi::GetChunkMappingRequest>,
     ) -> Result<
         tonic::Response<
-            tokio_stream::wrappers::ReceiverStream<Result<reapi::GetChunkMappingResponse, tonic::Status>>,
+            tokio_stream::wrappers::ReceiverStream<
+                Result<reapi::GetChunkMappingResponse, tonic::Status>,
+            >,
         >,
         tonic::Status,
     > {
@@ -575,7 +590,9 @@ impl Mux {
         index: usize,
         request: tonic::Request<bytestream::ReadRequest>,
     ) -> Result<
-        tonic::Response<tokio_stream::wrappers::ReceiverStream<Result<bytestream::ReadResponse, tonic::Status>>>,
+        tonic::Response<
+            tokio_stream::wrappers::ReceiverStream<Result<bytestream::ReadResponse, tonic::Status>>,
+        >,
         tonic::Status,
     > {
         let mut client = self.clients(index).bs;
@@ -588,7 +605,9 @@ impl Mux {
         index: usize,
         request: tonic::Request<reapi::ExecuteRequest>,
     ) -> Result<
-        tonic::Response<tokio_stream::wrappers::ReceiverStream<Result<longrunning::Operation, tonic::Status>>>,
+        tonic::Response<
+            tokio_stream::wrappers::ReceiverStream<Result<longrunning::Operation, tonic::Status>>,
+        >,
         tonic::Status,
     > {
         let mut client = self.clients(index).ex;
@@ -652,8 +671,15 @@ mod tests {
 
     #[test]
     fn classify_splits_transport_from_application() {
-        for code in [tonic::Code::Unknown, tonic::Code::Unavailable, tonic::Code::DeadlineExceeded] {
-            assert_eq!(classify(&tonic::Status::new(code, "x")), Outcome::ConnectivityFailure);
+        for code in [
+            tonic::Code::Unknown,
+            tonic::Code::Unavailable,
+            tonic::Code::DeadlineExceeded,
+        ] {
+            assert_eq!(
+                classify(&tonic::Status::new(code, "x")),
+                Outcome::ConnectivityFailure
+            );
         }
         for code in [
             tonic::Code::Ok,
@@ -665,7 +691,11 @@ mod tests {
             tonic::Code::ResourceExhausted,
             tonic::Code::Cancelled,
         ] {
-            assert_eq!(classify(&tonic::Status::new(code, "x")), Outcome::Ok, "{code:?}");
+            assert_eq!(
+                classify(&tonic::Status::new(code, "x")),
+                Outcome::Ok,
+                "{code:?}"
+            );
         }
     }
 
@@ -673,10 +703,18 @@ mod tests {
     fn backend_errors_tag_name_and_normalize_connectivity() {
         let err = backend_error("office", tonic::Status::unknown("error trying to connect"));
         assert_eq!(err.code(), tonic::Code::Unavailable);
-        assert!(err.message().starts_with("backend office: "), "{}", err.message());
+        assert!(
+            err.message().starts_with("backend office: "),
+            "{}",
+            err.message()
+        );
         let err = backend_error("office", tonic::Status::not_found("missing"));
         assert_eq!(err.code(), tonic::Code::NotFound);
-        assert!(err.message().starts_with("backend office: "), "{}", err.message());
+        assert!(
+            err.message().starts_with("backend office: "),
+            "{}",
+            err.message()
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -707,7 +745,10 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn successes_close_the_breaker() {
-        let mux = mux(&[backend("a", "http://127.0.0.1:9"), backend("b", "http://127.0.0.1:9")]);
+        let mux = mux(&[
+            backend("a", "http://127.0.0.1:9"),
+            backend("b", "http://127.0.0.1:9"),
+        ]);
         // One failure is not enough to open (threshold 2).
         mux.report(0, Outcome::ConnectivityFailure);
         assert_eq!(route_index(&mux, Some("build-1")), Some(0));
@@ -740,7 +781,10 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn all_cooling_falls_back_to_preferred() {
-        let mux = mux(&[backend("a", "http://127.0.0.1:9"), backend("b", "http://127.0.0.1:9")]);
+        let mux = mux(&[
+            backend("a", "http://127.0.0.1:9"),
+            backend("b", "http://127.0.0.1:9"),
+        ]);
         for index in [0, 1] {
             mux.report(index, Outcome::ConnectivityFailure);
             mux.report(index, Outcome::ConnectivityFailure);

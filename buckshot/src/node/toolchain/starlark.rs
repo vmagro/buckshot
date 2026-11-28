@@ -143,9 +143,8 @@ pub fn render(input: RenderInput) -> anyhow::Result<String> {
         serde_starlark::to_string(&DownloadedNodeToolchain {
             name: "toolchain".to_string(),
             host: ":host".to_string(),
-            typescript: typescript_version.map(|v| {
-                format!("buckshot//node/typescript/toolchains:{v}")
-            }),
+            typescript: typescript_version
+                .map(|v| format!("buckshot//node/typescript/toolchains:{v}")),
             visibility: vec!["PUBLIC".to_string()],
         })
         .expect("DownloadedNodeToolchain always serializes"),
@@ -267,9 +266,7 @@ pub fn render_typescript_aliases(releases: &[String]) -> String {
         parts.push(
             serde_starlark::to_string(&Alias {
                 name: format!("{major}"),
-                actual: format!(
-                    "buckshot//node/typescript/toolchains/{latest}:typescript-host"
-                ),
+                actual: format!("buckshot//node/typescript/toolchains/{latest}:typescript-host"),
                 visibility: vec!["PUBLIC".to_string()],
             })
             .expect("Alias always serializes"),
@@ -429,9 +426,7 @@ mod tests {
     fn typescript_aliases_track_latest_patch() {
         let out = render_typescript_aliases(&["7.0.1".to_string(), "7.0.2".to_string()]);
         assert!(out.contains("name = \"7\""));
-        assert!(out.contains(
-            "buckshot//node/typescript/toolchains/7.0.2:typescript-host"
-        ));
+        assert!(out.contains("buckshot//node/typescript/toolchains/7.0.2:typescript-host"));
         assert!(!out.contains("7.0.1:typescript-host"));
         assert!(out.ends_with('\n'));
     }

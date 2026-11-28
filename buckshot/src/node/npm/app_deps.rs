@@ -112,7 +112,12 @@ mod tests {
         assert_eq!(len, 3);
         assert_eq!(
             targets,
-            BTreeSet::from(["a".to_string(), "b".to_string(), "c".to_string(), "a+c".to_string()])
+            BTreeSet::from([
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "a+c".to_string()
+            ])
         );
     }
 }

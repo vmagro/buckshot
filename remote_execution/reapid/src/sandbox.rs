@@ -66,15 +66,17 @@ pub fn prepare(exec_root: &Path, program: &Path) -> Result<Option<PreparedSandbo
     {
         let abi = nono::Sandbox::detect_abi()
             .map_err(|e| format!("sandbox ABI detection failed: {e}"))?;
-        let prepared =
-            nono::Sandbox::prepare_seccomp_with_abi(&caps, &abi, nono::sandbox::SeccompOpts::network_fallback())
-                .map_err(|e| format!("sandbox prepare failed: {e}"))?;
+        let prepared = nono::Sandbox::prepare_seccomp_with_abi(
+            &caps,
+            &abi,
+            nono::sandbox::SeccompOpts::network_fallback(),
+        )
+        .map_err(|e| format!("sandbox prepare failed: {e}"))?;
         // ProxyOnly would need a supervisor listener the child cannot
         // serve; with a blocked network the fallback must be inline.
         if !matches!(
             prepared.fallback(),
-            nono::sandbox::SeccompNetFallback::None
-                | nono::sandbox::SeccompNetFallback::BlockAll
+            nono::sandbox::SeccompNetFallback::None | nono::sandbox::SeccompNetFallback::BlockAll
         ) {
             return Err("sandbox prepared a proxy fallback; refusing to run".to_string());
         }
@@ -208,7 +210,9 @@ fn build_capabilities(exec_root: &Path, program: &Path) -> Result<nono::Capabili
     // outside the staged tree (direct Mach-O exec is also mediated as
     // `process-exec-interpreter`).
     if program_outside {
-        for rule in exec_interpreter_rules(program).map_err(|e| format!("sandbox exec rule: {e}"))? {
+        for rule in
+            exec_interpreter_rules(program).map_err(|e| format!("sandbox exec rule: {e}"))?
+        {
             caps = caps
                 .platform_rule(rule)
                 .map_err(|e| format!("sandbox exec rule: {e}"))?;
@@ -372,7 +376,11 @@ mod tests {
 
     fn test_root(name: &str) -> PathBuf {
         let mut dir = std::env::temp_dir();
-        dir.push(format!("reapid-test-{}-{}-sandbox", std::process::id(), name));
+        dir.push(format!(
+            "reapid-test-{}-{}-sandbox",
+            std::process::id(),
+            name
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -399,8 +407,11 @@ mod tests {
     fn capabilities_cover_external_program() {
         let root = test_root("ext");
         let caps = build_capabilities(&root, Path::new("/bin/sh")).unwrap();
-        assert!(caps.fs_capabilities().iter().any(|c| c.is_file
-            && c.access == nono::AccessMode::Read));
+        assert!(
+            caps.fs_capabilities()
+                .iter()
+                .any(|c| c.is_file && c.access == nono::AccessMode::Read)
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

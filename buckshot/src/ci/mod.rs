@@ -124,7 +124,10 @@ pub struct ChangedTargetsArgs {
     /// BXL function implementing the owner + rdeps query. Defaults to the
     /// script shipped in this repo's `buckshot` cell; override when the
     /// cell lives under another name in a consumer repo.
-    #[arg(long, default_value = "buckshot//scripts/affected_targets.bxl:affected_targets")]
+    #[arg(
+        long,
+        default_value = "buckshot//scripts/affected_targets.bxl:affected_targets"
+    )]
     bxl: String,
 }
 
@@ -320,7 +323,9 @@ fn qualify_files(
             match best {
                 Some((cell, path)) => match abs.strip_prefix(path) {
                     Ok(rel) if !rel.as_os_str().is_empty() => {
-                        let rel = rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+                        let rel = rel
+                            .to_string_lossy()
+                            .replace(std::path::MAIN_SEPARATOR, "/");
                         format!("{cell}//{rel}")
                     }
                     _ => file.clone(),
@@ -353,7 +358,9 @@ impl TargetPattern {
                 };
                 (cell, rest)
             }
-            None => anyhow::bail!("invalid target pattern `{pattern}` (expected `cell//...`, `cell//path/...`, `cell//path:name`, or `cell//path:`)"),
+            None => anyhow::bail!(
+                "invalid target pattern `{pattern}` (expected `cell//...`, `cell//path/...`, `cell//path:name`, or `cell//path:`)"
+            ),
         };
         if rest == "..." || rest.is_empty() {
             return Ok(Self {
@@ -375,11 +382,17 @@ impl TargetPattern {
             return Ok(Self {
                 cell,
                 path: path.to_string(),
-                name: if name.is_empty() { None } else { Some(name.to_string()) },
+                name: if name.is_empty() {
+                    None
+                } else {
+                    Some(name.to_string())
+                },
                 recursive: false,
             });
         }
-        anyhow::bail!("invalid target pattern `{pattern}` (expected `cell//...`, `cell//path/...`, `cell//path:name`, or `cell//path:`)")
+        anyhow::bail!(
+            "invalid target pattern `{pattern}` (expected `cell//...`, `cell//path/...`, `cell//path:name`, or `cell//path:`)"
+        )
     }
 
     /// Whether an unconfigured `cell//path:name` label matches. A pattern
@@ -395,7 +408,9 @@ impl TargetPattern {
         }
         let (path, _name) = rest.split_once(':').unwrap_or((rest, ""));
         if self.recursive {
-            return self.path.is_empty() || path == self.path || path.starts_with(&format!("{}/", self.path));
+            return self.path.is_empty()
+                || path == self.path
+                || path.starts_with(&format!("{}/", self.path));
         }
         if path != self.path {
             return false;
@@ -424,7 +439,11 @@ pub(crate) fn project_root(scm: Scm) -> anyhow::Result<PathBuf> {
 }
 
 fn scm_root(tool: &str) -> anyhow::Result<PathBuf> {
-    let flag = if tool == "sl" { "root" } else { "rev-parse --show-toplevel" };
+    let flag = if tool == "sl" {
+        "root"
+    } else {
+        "rev-parse --show-toplevel"
+    };
     let args: Vec<&str> = flag.split(' ').collect();
     let output = Command::new(tool)
         .args(&args)
@@ -468,7 +487,9 @@ fn changed_files(
     all_files: bool,
 ) -> anyhow::Result<Vec<String>> {
     let mut files = match scm {
-        ResolvedScm::Git => git_changed_files(root, base, head, merge_base, uncommitted, all_files)?,
+        ResolvedScm::Git => {
+            git_changed_files(root, base, head, merge_base, uncommitted, all_files)?
+        }
         ResolvedScm::Sl => sl_changed_files(root, base, head, merge_base, uncommitted, all_files)?,
     };
     files.sort();
@@ -498,7 +519,10 @@ fn uncommitted_files(scm: ResolvedScm, root: &std::path::Path) -> anyhow::Result
             // out). A new file covered by a target's `glob()` resolves an
             // owner like any other file; one owned by nothing (docs, CI
             // config) just warns inside the BXL query.
-            files.extend(run_git_files(root, &["ls-files", "--others", "--exclude-standard", "-z"])?);
+            files.extend(run_git_files(
+                root,
+                &["ls-files", "--others", "--exclude-standard", "-z"],
+            )?);
             Ok(files)
         }
         ResolvedScm::Sl => run_sl_status(root, &[]),
@@ -539,7 +563,9 @@ fn git_merge_base(root: &std::path::Path, base: &str, head: &str) -> anyhow::Res
         .context("running `git merge-base`")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("`git merge-base {head} {base}` failed (shallow clone without the base? CI needs `fetch-depth: 0`):\n{stderr}");
+        anyhow::bail!(
+            "`git merge-base {head} {base}` failed (shallow clone without the base? CI needs `fetch-depth: 0`):\n{stderr}"
+        );
     }
     Ok(String::from_utf8(output.stdout)
         .context("non-UTF-8 `git merge-base` output")?
@@ -603,7 +629,9 @@ fn run_sl_files(root: &std::path::Path) -> anyhow::Result<Vec<String>> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!("`sl files` failed:\n{stderr}");
     }
-    Ok(parse_line_separated(&String::from_utf8(output.stdout).context("non-UTF-8 `sl files` output")?))
+    Ok(parse_line_separated(
+        &String::from_utf8(output.stdout).context("non-UTF-8 `sl files` output")?,
+    ))
 }
 
 fn sl_merge_base(root: &std::path::Path, base: &str, head: &str) -> anyhow::Result<String> {
@@ -625,7 +653,9 @@ fn sl_merge_base(root: &std::path::Path, base: &str, head: &str) -> anyhow::Resu
         .unwrap_or_default()
         .to_string();
     if node.is_empty() {
-        anyhow::bail!("`sl log -r {revset}` printed no commit (do `{head}` and `{base}` share history?)");
+        anyhow::bail!(
+            "`sl log -r {revset}` printed no commit (do `{head}` and `{base}` share history?)"
+        );
     }
     Ok(node)
 }
@@ -647,7 +677,9 @@ fn run_sl_status(root: &std::path::Path, revs: &[&str]) -> anyhow::Result<Vec<St
         let stderr = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!("`sl {}` failed:\n{stderr}", args.join(" "));
     }
-    Ok(parse_line_separated(&String::from_utf8(output.stdout).context("non-UTF-8 `sl status` output")?))
+    Ok(parse_line_separated(
+        &String::from_utf8(output.stdout).context("non-UTF-8 `sl status` output")?,
+    ))
 }
 
 fn ancestor_revset(head: &str, base: &str) -> String {
@@ -684,7 +716,9 @@ fn query_affected(
     universe: &[String],
 ) -> anyhow::Result<Vec<String>> {
     let mut command = Command::new(buck2);
-    command.current_dir(root).args(bxl_argv(bxl, files, universe));
+    command
+        .current_dir(root)
+        .args(bxl_argv(bxl, files, universe));
     let output = command
         .stdout(Stdio::piped())
         .output()
@@ -696,7 +730,9 @@ fn query_affected(
         anyhow::bail!("`{buck2} bxl {bxl}` failed:\n{stderr}");
     }
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    Ok(parse_target_list(&String::from_utf8(output.stdout).context("non-UTF-8 BXL output")?))
+    Ok(parse_target_list(
+        &String::from_utf8(output.stdout).context("non-UTF-8 BXL output")?,
+    ))
 }
 
 /// `buck2 bxl <label> -- --files <f...> --universe <u...>`: the BXL
@@ -786,7 +822,10 @@ mod tests {
         ])
         .unwrap();
         assert!(cli.args.all_files);
-        assert_eq!(cli.args.only, vec!["tests//...", "buckshot//buckshot:buckshot"]);
+        assert_eq!(
+            cli.args.only,
+            vec!["tests//...", "buckshot//buckshot:buckshot"]
+        );
     }
 
     #[test]
@@ -885,27 +924,67 @@ mod tests {
         let target = "tests//rust:hello-unittest";
         // Recursive, package, and exact forms.
         assert!(TargetPattern::parse("tests//...").unwrap().matches(target));
-        assert!(TargetPattern::parse("tests//rust/...").unwrap().matches(target));
-        assert!(TargetPattern::parse("tests//rust:").unwrap().matches(target));
-        assert!(TargetPattern::parse("tests//rust:hello-unittest")
-            .unwrap()
-            .matches(target));
+        assert!(
+            TargetPattern::parse("tests//rust/...")
+                .unwrap()
+                .matches(target)
+        );
+        assert!(
+            TargetPattern::parse("tests//rust:")
+                .unwrap()
+                .matches(target)
+        );
+        assert!(
+            TargetPattern::parse("tests//rust:hello-unittest")
+                .unwrap()
+                .matches(target)
+        );
         // `rust/...` must not swallow a `rusty/...` sibling.
-        assert!(!TargetPattern::parse("tests//rust/...").unwrap().matches("tests//rusty:x"));
-        assert!(TargetPattern::parse("tests//rust/...").unwrap().matches("tests//rust/nested:x"));
+        assert!(
+            !TargetPattern::parse("tests//rust/...")
+                .unwrap()
+                .matches("tests//rusty:x")
+        );
+        assert!(
+            TargetPattern::parse("tests//rust/...")
+                .unwrap()
+                .matches("tests//rust/nested:x")
+        );
         // Wrong cell, wrong package, wrong name.
-        assert!(!TargetPattern::parse("buckshot//...").unwrap().matches(target));
-        assert!(!TargetPattern::parse("tests//python/...").unwrap().matches(target));
-        assert!(!TargetPattern::parse("tests//rust:hello").unwrap().matches(target));
-        assert!(!TargetPattern::parse("tests//rust:hello-unittest")
-            .unwrap()
-            .matches("tests//rust:hello"));
+        assert!(
+            !TargetPattern::parse("buckshot//...")
+                .unwrap()
+                .matches(target)
+        );
+        assert!(
+            !TargetPattern::parse("tests//python/...")
+                .unwrap()
+                .matches(target)
+        );
+        assert!(
+            !TargetPattern::parse("tests//rust:hello")
+                .unwrap()
+                .matches(target)
+        );
+        assert!(
+            !TargetPattern::parse("tests//rust:hello-unittest")
+                .unwrap()
+                .matches("tests//rust:hello")
+        );
         // Cell-less patterns match in any cell.
         assert!(TargetPattern::parse("//...").unwrap().matches(target));
         assert!(TargetPattern::parse("//rust/...").unwrap().matches(target));
-        assert!(!TargetPattern::parse("//python/...").unwrap().matches(target));
+        assert!(
+            !TargetPattern::parse("//python/...")
+                .unwrap()
+                .matches(target)
+        );
         // Malformed labels never match.
-        assert!(!TargetPattern::parse("tests//...").unwrap().matches("not-a-label"));
+        assert!(
+            !TargetPattern::parse("tests//...")
+                .unwrap()
+                .matches("not-a-label")
+        );
     }
 
     #[test]
@@ -975,7 +1054,10 @@ mod tests {
         // in-scope reverse dependencies no matter who owns them.
         assert_eq!(
             filter_targets(targets.clone(), &universe, &[], &[]),
-            vec!["tests//python:hello-test".to_string(), "tests//rust:hello".to_string()]
+            vec![
+                "tests//python:hello-test".to_string(),
+                "tests//rust:hello".to_string()
+            ]
         );
         // `--only` intersects further.
         let only = vec![TargetPattern::parse("tests//rust/...").unwrap()];
@@ -1052,7 +1134,8 @@ mod tests {
 
     #[test]
     fn files_from_is_parsed_as_path() {
-        let cli = TestCli::try_parse_from(["changed-targets", "--files-from", "files.txt"]).unwrap();
+        let cli =
+            TestCli::try_parse_from(["changed-targets", "--files-from", "files.txt"]).unwrap();
         assert_eq!(cli.args.files_from, Some(PathBuf::from("files.txt")));
     }
 
@@ -1072,8 +1155,12 @@ mod tests {
 
     #[test]
     fn files_list_read_missing_file_is_an_error() {
-        let err = read_files_list(std::path::Path::new("/nonexistent-ci-files-list.txt")).unwrap_err();
-        assert!(err.to_string().contains("reading changed-file list"), "{err}");
+        let err =
+            read_files_list(std::path::Path::new("/nonexistent-ci-files-list.txt")).unwrap_err();
+        assert!(
+            err.to_string().contains("reading changed-file list"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1082,7 +1169,10 @@ mod tests {
         // Bare names go through PATH lookup untouched.
         assert_eq!(resolve_buck2(root, "buck2"), "buck2");
         // Absolute paths pass through untouched.
-        assert_eq!(resolve_buck2(root, "/usr/local/bin/buck2"), "/usr/local/bin/buck2");
+        assert_eq!(
+            resolve_buck2(root, "/usr/local/bin/buck2"),
+            "/usr/local/bin/buck2"
+        );
         // Root-relative wrapper paths anchor at the project root, so they
         // work whatever the caller's cwd is.
         assert_eq!(resolve_buck2(root, "./buck2"), "/repo/./buck2");
@@ -1091,7 +1181,10 @@ mod tests {
 
     #[test]
     fn sl_merge_base_uses_ancestor_revset() {
-        assert_eq!(ancestor_revset(".", "remote/main"), "ancestor(., remote/main)");
+        assert_eq!(
+            ancestor_revset(".", "remote/main"),
+            "ancestor(., remote/main)"
+        );
     }
 
     #[test]
