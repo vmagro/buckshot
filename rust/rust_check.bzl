@@ -44,7 +44,6 @@ if [ -n "$CLIPPY_TXT" ] && [ -s "$CLIPPY_TXT" ]; then
 fi
 """
 
-
 def is_rust_src(src):
     """Filter for `.rs` entries in a `srcs` list.
 
@@ -57,10 +56,9 @@ def is_rust_src(src):
         return True
     return src.endswith(".rs")
 
-
 def _rust_check_impl(ctx):
     rustfmt_toolchain = ctx.attrs.rustfmt_toolchain[RustToolchainInfo]
-    rustfmt = cmd_args(rustfmt_toolchain.sysroot_path, format="{}/bin/rustfmt")
+    rustfmt = cmd_args(rustfmt_toolchain.sysroot_path, format = "{}/bin/rustfmt")
 
     # Locate the sibling library/binary's `[clippy.txt]` subtarget. The
     # artifact is empty iff clippy is clean — used by the test command.
@@ -78,7 +76,7 @@ def _rust_check_impl(ctx):
     shim = ctx.actions.write(
         "rust_check.sh",
         _CHECK_SH,
-        is_executable=True,
+        is_executable = True,
     )
 
     rustfmt_check_cmd = cmd_args(shim, rustfmt, ctx.attrs.edition)
@@ -93,24 +91,22 @@ def _rust_check_impl(ctx):
     sub_targets = {
         "fmt": [
             DefaultInfo(),
-            RunInfo(args=rustfmt_fix_cmd),
+            RunInfo(args = rustfmt_fix_cmd),
         ],
     }
 
     return [
-        DefaultInfo(sub_targets=sub_targets),
+        DefaultInfo(sub_targets = sub_targets),
         ExternalRunnerTestInfo(
-            type="rust_check",
-            command=[rustfmt_check_cmd],
-            run_from_project_root=True,
-            use_project_relative_paths=True,
+            command = [rustfmt_check_cmd],
+            run_from_project_root = True,
+            type = "rust_check",
+            use_project_relative_paths = True,
         ),
     ]
 
-
 rust_check = rule(
-    impl=_rust_check_impl,
-    attrs={
+    attrs = {
         # Named `check_srcs` (not `srcs`) on purpose: rust-project's
         # `resolve_deps.bxl` unconfigured-deps fallback keys off the `srcs`
         # attr name plus a `lib.rs`/`main.rs` crate-root guess, and emits a
@@ -120,18 +116,19 @@ rust_check = rule(
         # `rust-project develop //...` with
         # `JSON parse error ... kind: expected value`.
         "check_srcs": attrs.list(attrs.source()),
-        "edition": attrs.string(default="2024"),
+        "clippy": attrs.bool(default = True),
+        "edition": attrs.string(default = "2024"),
         # Sibling rust_library/rust_binary. Reaches into its DefaultInfo
         # `[clippy.txt]` subtarget to hook clippy into the test.
-        "library": attrs.option(attrs.dep(), default=None),
-        "clippy": attrs.bool(default=True),
+        "library": attrs.option(attrs.dep(), default = None),
         # Formatting toolchain: nightly rustfmt for the nightly-only
         # rustfmt.toml options. Public (not `_`-private) so consuming
         # repos can pin their own (e.g. a dated nightly, so formatting
         # output never shifts under a toolchain bump).
         "rustfmt_toolchain": attrs.toolchain_dep(
-            default="@buckshot//rust/toolchains:nightly",
-            providers=[RustToolchainInfo],
+            default = "@buckshot//rust/toolchains:nightly",
+            providers = [RustToolchainInfo],
         ),
     },
+    impl = _rust_check_impl,
 )

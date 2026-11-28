@@ -2,7 +2,6 @@
 
 load(":rust_check.bzl", "is_rust_src")
 
-
 def unittest_kwargs(kwargs, *, test_deps, test_env, test_link_style):
     """Derive `rust_test` kwargs from a sibling library/binary's kwargs.
 
@@ -33,15 +32,14 @@ def unittest_kwargs(kwargs, *, test_deps, test_env, test_link_style):
         test_kwargs["link_style"] = test_link_style
     return test_kwargs
 
-
 def check_target_kwargs(name, kwargs, *, clippy, rustfmt_toolchain):
     """Derive `rust_check` kwargs from a sibling library/binary's kwargs."""
     check_kwargs = {
         # `check_srcs`, not `srcs`: see the attr comment on `rust_check`.
         "check_srcs": [s for s in kwargs.get("srcs", []) if is_rust_src(s)],
+        "clippy": clippy,
         "edition": kwargs.get("edition", "2024"),
         "library": ":" + name,
-        "clippy": clippy,
     }
     for attr in ("visibility", "default_target_platform", "target_compatible_with"):
         if attr in kwargs:

@@ -12,7 +12,8 @@ def rust_library(
     test_env = {},
     test_link_style = None,
     rustfmt_toolchain = None,
-    **kwargs):
+    **kwargs,
+):
     """`rust_library` plus a `<name>-unittest` and a `<name>-check` sibling.
 
     The unittest compiles the same sources with `--test` (skipped for
@@ -32,7 +33,7 @@ def rust_library(
                 test_deps = test_deps,
                 test_env = test_env,
                 test_link_style = test_link_style,
-            )
+            ),
         )
     if check:
         rust_check(
@@ -42,5 +43,5 @@ def rust_library(
                 kwargs,
                 clippy = check_clippy,
                 rustfmt_toolchain = rustfmt_toolchain,
-            )
+            ),
         )

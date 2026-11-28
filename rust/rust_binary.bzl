@@ -11,7 +11,8 @@ def rust_binary(
     test_env = {},
     test_link_style = None,
     rustfmt_toolchain = None,
-    **kwargs):
+    **kwargs,
+):
     """`rust_binary` plus a `<name>-unittest` and a `<name>-check` sibling.
 
     See `rust_library.bzl` for the sibling semantics (`test_deps`,
@@ -26,7 +27,7 @@ def rust_binary(
                 test_deps = test_deps,
                 test_env = test_env,
                 test_link_style = test_link_style,
-            )
+            ),
         )
     if check:
         rust_check(
@@ -36,5 +37,5 @@ def rust_binary(
                 kwargs,
                 clippy = check_clippy,
                 rustfmt_toolchain = rustfmt_toolchain,
-            )
+            ),
         )
