@@ -23,42 +23,18 @@ def _proto_sources_manifest_impl(ctx):
     ctx.actions.write(manifest, "\n".join(lines) + "\n")
     return manifest
 
-def _protobuf_library_impl(ctx):
-    manifest = _proto_sources_manifest_impl(ctx)
-
-    srcs_tset = ctx.actions.tset(
-        _ProtoSrcs,
-        children = [d[ProtobufLibraryInfo].transitive_srcs for d in ctx.attrs.deps],
-        value = struct(srcs = ctx.attrs.srcs),
-    )
-
-    return [
-        DefaultInfo(default_output = manifest, other_outputs = ctx.attrs.srcs),
-        ProtobufLibraryInfo(
-            srcs = ctx.attrs.srcs,
-            transitive_srcs = srcs_tset,
-        ),
-    ]
-
-_protobuf_library = rule(
-    attrs = {
-        "deps": attrs.list(attrs.dep(providers = [ProtobufLibraryInfo]), default = []),
-        "srcs": attrs.list(attrs.source()),
-    },
-    impl = _protobuf_library_impl,
-)
-
 # Shared codegen action: emit a single self-contained lib.rs so the
 # consuming rust_library only needs one source artifact (no
-# directory-as-source dance). The rust and tonic impls differ only in the
-# codegen binary (an attr) plus the tonic `--client` flag.
-def _run_codegen(ctx, category, client):
-    lib_rs = ctx.actions.declare_output("lib.rs")
-    descriptors = ctx.actions.declare_output("descriptors.bin")
-    info = ctx.attrs.proto_lib[ProtobufLibraryInfo]
+# directory-as-source dance), plus the protoc FileDescriptorSet the lib was
+# compiled from. The rust and tonic codegens differ only in the codegen
+# binary plus the tonic `--client` flag. Each language writes into its own
+# output directory so one rule can host both actions.
+def _run_codegen(ctx, codegen, category, identifier, client, outdir, info):
+    lib_rs = ctx.actions.declare_output(outdir + "/lib.rs")
+    descriptors = ctx.actions.declare_output(outdir + "/descriptors.bin")
 
     cmd = cmd_args(
-        ctx.attrs._codegen[RunInfo],
+        codegen[RunInfo],
         cmd_args(ctx.attrs._protoc[DefaultInfo].default_outputs[0], format = "--protoc={}"),
     )
     cmd.add(cmd_args(lib_rs.as_output(), format = "--out={}"))
@@ -84,40 +60,61 @@ def _run_codegen(ctx, category, client):
     ctx.actions.run(
         cmd,
         category = category,
-        identifier = ctx.label.name,
+        identifier = ctx.label.name + "-" + identifier,
     )
+    return (lib_rs, descriptors)
+
+def _protobuf_library_impl(ctx):
+    manifest = _proto_sources_manifest_impl(ctx)
+
+    srcs_tset = ctx.actions.tset(
+        _ProtoSrcs,
+        children = [d[ProtobufLibraryInfo].transitive_srcs for d in ctx.attrs.deps],
+        value = struct(srcs = ctx.attrs.srcs),
+    )
+    info = ProtobufLibraryInfo(
+        srcs = ctx.attrs.srcs,
+        transitive_srcs = srcs_tset,
+    )
+
+    # The codegen actions live on this target (one per enabled language)
+    # instead of on separate `__codegen` targets: each language's outputs
+    # are exposed as a sub-target carrying the lib.rs plus its
+    # FileDescriptorSet, which the `-rust`/`-tonic` siblings consume via
+    # `mapped_srcs` and downstream macros via `ProtobufCodegenInfo`.
+    sub_targets = {}
+    if "rust" in ctx.attrs.languages:
+        lib_rs, descriptors = _run_codegen(ctx, ctx.attrs._rust_codegen, "proto_rust_codegen", "rust", False, "rust", info)
+        sub_targets["rust-codegen"] = [
+            DefaultInfo(default_output = lib_rs),
+            ProtobufCodegenInfo(descriptors = descriptors),
+        ]
+    if "tonic" in ctx.attrs.languages:
+        # Same single-lib.rs shape as the rust codegen, but the lib carries
+        # prost messages *and* the tonic gRPC server.
+        lib_rs, descriptors = _run_codegen(ctx, ctx.attrs._tonic_codegen, "proto_tonic_codegen", "tonic", ctx.attrs.tonic_client, "tonic", info)
+        sub_targets["tonic-codegen"] = [
+            DefaultInfo(default_output = lib_rs),
+            ProtobufCodegenInfo(descriptors = descriptors),
+        ]
+
     return [
-        DefaultInfo(default_output = lib_rs),
-        ProtobufCodegenInfo(descriptors = descriptors),
+        DefaultInfo(default_output = manifest, other_outputs = ctx.attrs.srcs, sub_targets = sub_targets),
+        info,
     ]
 
-def _protobuf_rust_codegen_impl(ctx):
-    return _run_codegen(ctx, "proto_rust_codegen", False)
-
-_protobuf_rust_codegen = rule(
+_protobuf_library = rule(
     attrs = {
+        "deps": attrs.list(attrs.dep(providers = [ProtobufLibraryInfo]), default = []),
         "extern_paths": attrs.dict(attrs.string(), attrs.string(), default = {}),
-        "proto_lib": attrs.dep(providers = [ProtobufLibraryInfo]),
-        "_codegen": attrs.exec_dep(default = "buckshot//protobuf:proto_codegen"),
+        "languages": attrs.list(attrs.string(), default = ["rust"]),
+        "srcs": attrs.list(attrs.source()),
+        "tonic_client": attrs.bool(default = False),
         "_protoc": attrs.exec_dep(default = "buckshot//protobuf/protoc:protoc"),
+        "_rust_codegen": attrs.exec_dep(default = "buckshot//protobuf:proto_codegen"),
+        "_tonic_codegen": attrs.exec_dep(default = "buckshot//protobuf:tonic_codegen"),
     },
-    impl = _protobuf_rust_codegen_impl,
-)
-
-def _protobuf_tonic_codegen_impl(ctx):
-    # Same single-lib.rs shape as the rust codegen, but the lib carries
-    # prost messages *and* the tonic gRPC server.
-    return _run_codegen(ctx, "proto_tonic_codegen", ctx.attrs.client)
-
-_protobuf_tonic_codegen = rule(
-    attrs = {
-        "client": attrs.bool(default = False),
-        "extern_paths": attrs.dict(attrs.string(), attrs.string(), default = {}),
-        "proto_lib": attrs.dep(providers = [ProtobufLibraryInfo]),
-        "_codegen": attrs.exec_dep(default = "buckshot//protobuf:tonic_codegen"),
-        "_protoc": attrs.exec_dep(default = "buckshot//protobuf/protoc:protoc"),
-    },
-    impl = _protobuf_tonic_codegen_impl,
+    impl = _protobuf_library_impl,
 )
 
 def protobuf_library(
@@ -185,37 +182,23 @@ def protobuf_library(
     but only `deps` become `-rust`/`-tonic` sibling edges on the emitted
     Rust libraries (an import-only layer has no sibling to edge to).
 
-    Every emitted codegen action (`<name>__rust_codegen`,
-    `<name>__tonic_codegen`) also writes the protoc `FileDescriptorSet`
-    (with `--include_imports`) it compiled from, exposed as
+    Each enabled language also exposes its codegen outputs as a sub-target
+    on `:<name>` — `:<name>[rust-codegen]`, `:<name>[tonic-codegen]` — which
+    carries the generated `lib.rs` plus the protoc `FileDescriptorSet`
+    (with `--include_imports`) it compiled from as
     `ProtobufCodegenInfo.descriptors`, so downstream macros can build
-    schema registries without re-running protoc.
+    schema registries without re-running protoc. The `-rust`/`-tonic`
+    siblings below consume the `lib.rs` via `mapped_srcs`.
     """
     _protobuf_library(
         name = name,
         deps = deps + include_deps,
+        extern_paths = extern_paths,
+        languages = languages,
         srcs = srcs,
+        tonic_client = tonic_client,
         visibility = visibility,
     )
-
-    codegen = name + "__rust_codegen"
-    if "rust" in languages:
-        _protobuf_rust_codegen(
-            name = codegen,
-            extern_paths = extern_paths,
-            proto_lib = ":" + name,
-            visibility = [],
-        )
-
-    tonic_codegen = name + "__tonic_codegen"
-    if "tonic" in languages:
-        _protobuf_tonic_codegen(
-            name = tonic_codegen,
-            client = tonic_client,
-            extern_paths = extern_paths,
-            proto_lib = ":" + name,
-            visibility = [],
-        )
 
     if "rust" in languages:
         if runtime_deps == None:
@@ -229,7 +212,7 @@ def protobuf_library(
             crate_root = "lib.rs",
             deps = [d + "-rust" for d in deps] + rust_deps + runtime_deps,
             edition = "2024",
-            mapped_srcs = {":" + codegen: "lib.rs"},
+            mapped_srcs = {":" + name + "[rust-codegen]": "lib.rs"},
             srcs = [],
             unittests = False,
             visibility = visibility,
@@ -249,7 +232,7 @@ def protobuf_library(
             crate_root = "lib.rs",
             deps = [d + "-tonic" for d in deps] + rust_deps + tonic_runtime_deps,
             edition = "2024",
-            mapped_srcs = {":" + tonic_codegen: "lib.rs"},
+            mapped_srcs = {":" + name + "[tonic-codegen]": "lib.rs"},
             srcs = [],
             unittests = False,
             visibility = visibility,
