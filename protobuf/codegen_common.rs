@@ -24,6 +24,13 @@ pub struct CommonArgs {
     #[arg(long)]
     pub out: PathBuf,
 
+    /// Output path for the `FileDescriptorSet` protoc produces while
+    /// compiling (with `--include_imports`): every compiled file plus its
+    /// transitive imports. Downstream consumers (e.g. schema registries)
+    /// read this instead of re-running protoc.
+    #[arg(long)]
+    pub descriptors: PathBuf,
+
     /// Path to the `protoc` binary to use. Required: without it,
     /// prost-build falls back to an ambient `protoc` on `PATH`, which a
     /// hermetic build must never depend on.

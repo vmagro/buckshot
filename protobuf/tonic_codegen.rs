@@ -39,6 +39,7 @@ fn main() -> Result<()> {
 
     let mut prost_config = prost_build::Config::new();
     prost_config.protoc_executable(&common.protoc);
+    prost_config.file_descriptor_set_path(&common.descriptors);
     codegen_common::apply_extern_paths(&mut prost_config, &common.extern_paths)?;
     let proto_paths = codegen_common::resolve_proto_paths(&common.protos, &common.available_srcs)?;
     tonic_prost_build::configure()

@@ -7,6 +7,12 @@ ProtobufLibraryInfo = provider(
     ]
 )
 
+ProtobufCodegenInfo = provider(
+    fields = [
+        "descriptors",  # Artifact — FileDescriptorSet (protoc --include_imports) for the compiled sources
+    ]
+)
+
 _ProtoSrcs = transitive_set()
 
 def _proto_sources_manifest_impl(ctx):
@@ -48,6 +54,7 @@ _protobuf_library = rule(
 # codegen binary (an attr) plus the tonic `--client` flag.
 def _run_codegen(ctx, category, client):
     lib_rs = ctx.actions.declare_output("lib.rs")
+    descriptors = ctx.actions.declare_output("descriptors.bin")
     info = ctx.attrs.proto_lib[ProtobufLibraryInfo]
 
     cmd = cmd_args(
@@ -55,6 +62,7 @@ def _run_codegen(ctx, category, client):
         cmd_args(ctx.attrs._protoc[DefaultInfo].default_outputs[0], format = "--protoc={}"),
     )
     cmd.add(cmd_args(lib_rs.as_output(), format = "--out={}"))
+    cmd.add(cmd_args(descriptors.as_output(), format = "--descriptors={}"))
 
     for proto_path, rust_path in ctx.attrs.extern_paths.items():
         cmd.add(cmd_args("--extern-path={}={}".format(proto_path, rust_path)))
@@ -78,7 +86,10 @@ def _run_codegen(ctx, category, client):
         category = category,
         identifier = ctx.label.name,
     )
-    return [DefaultInfo(default_output = lib_rs)]
+    return [
+        DefaultInfo(default_output = lib_rs),
+        ProtobufCodegenInfo(descriptors = descriptors),
+    ]
 
 def _protobuf_rust_codegen_impl(ctx):
     return _run_codegen(ctx, "proto_rust_codegen", False)
@@ -173,6 +184,12 @@ def protobuf_library(
     than `deps`: both contribute their `srcs` to this library's codegen,
     but only `deps` become `-rust`/`-tonic` sibling edges on the emitted
     Rust libraries (an import-only layer has no sibling to edge to).
+
+    Every emitted codegen action (`<name>__rust_codegen`,
+    `<name>__tonic_codegen`) also writes the protoc `FileDescriptorSet`
+    (with `--include_imports`) it compiled from, exposed as
+    `ProtobufCodegenInfo.descriptors`, so downstream macros can build
+    schema registries without re-running protoc.
     """
     _protobuf_library(
         name = name,
