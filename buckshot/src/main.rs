@@ -76,6 +76,10 @@ enum CiCommand {
     /// List buck targets affected by SCM changes since a base revision
     /// (owners of changed files plus all reverse dependencies)
     ChangedTargets(ci::ChangedTargetsArgs),
+    /// Report `CheckViolationsInfo` violations for the given targets
+    /// (exact-line annotations and inline PR comments with
+    /// `--output github`)
+    ReportChecks(ci::ReportChecksArgs),
 }
 
 #[derive(Subcommand)]
@@ -113,6 +117,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Ci {
             command: CiCommand::ChangedTargets(args),
         } => ci::run(args),
+        Command::Ci {
+            command: CiCommand::ReportChecks(args),
+        } => ci::report_checks(args),
         Command::Rust {
             command: RustCommand::Toolchain(args),
         } => rust::generate(args).await,

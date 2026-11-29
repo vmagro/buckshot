@@ -1,7 +1,9 @@
 # buckshot CI actions
 
 Drop-in GitHub Actions for change-gated buck2 runs: list the targets
-affected by a push or PR, test them, and clippy the rust ones.
+affected by a push or PR, test them, and report `*-check` violations
+(rustfmt/clippy, later ruff/...) as exact-line annotations plus inline
+PR review comments.
 Consumers need a buckshot cell (for the BXL queries and the CLI)
 plus the `./buck2` dotslash wrapper at the repo root. The clippy
 action's BXL lives with it under `rust/clippy/` instead of here.
@@ -150,9 +152,37 @@ idiom, since action inputs are strings):
   `buckshot//tools/buckshot:buckshot`; override when the cell has another
   name, or point at `buckshot//buckshot:buckshot` to build from source).
 - `extra-args` — appended to `buckshot ci changed-targets`.
+- `report-checks` — after testing (even on failure), report `*-check`
+  violations as exact-line annotations plus inline PR comments (default
+  `'true'`; `'false'` disables). Needs a CLI release containing
+  `ci report-checks` — older prebuilts warn and skip.
+- `report-bxl` — BXL function materializing check reports (default the
+  `collect_check_violations` script; override when the cell has another
+  name).
+- `report-inline-comments` — post inline PR review comments (default
+  `'true'`).
 
 Outputs: `targets` (tested labels and patterns), `count`, `tested`
-(`'false'` when nothing ran).
+(`'false'` when nothing ran), `violations` (check violations found;
+empty when reporting was skipped).
+
+After `buck2 test` — pass or fail — the step runs `buckshot ci
+report-checks` on the same target list: each `*-check` target publishes
+its linters' structured outputs through `CheckViolationsInfo` (see
+`scripts/check_violations.bzl`), the `collect_check_violations` BXL
+materializes them, and the reporter normalizes every format into
+violations with exact `file,line` references. Every violation prints as
+a check annotation (rendered inline in PR diffs and on push commit
+pages alike — no API access needed), and, when a PR context is available,
+as an inline review comment on the PR head commit carrying the tool's
+explanation and suggested fix (rustfmt hunks render with GitHub's
+apply button when they cover whole lines; partial-line suggestions
+render as plain code fences). Commenting is best-effort: it needs the
+`gh` CLI and `pull-requests: write`, warns without them (forks with
+read-only tokens, lines outside the diff), and never fails the step —
+the test status governs. Reporting never changes the step outcome
+either: a violations report on a passing run is informational, and a
+reporter infrastructure failure only warns.
 
 Combinations: `always-patterns` alone tests those patterns plus every
 affected target; `if-changed-patterns` alone narrows the affected set

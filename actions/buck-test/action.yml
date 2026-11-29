@@ -42,6 +42,30 @@ inputs:
     description: Extra arguments appended to `buckshot ci changed-targets` (e.g. `--no-merge-base`).
     required: false
     default: ''
+  report-checks:
+    description: >-
+      After testing, report `*-check` violations (rustfmt/clippy, later
+      ruff/...) as exact-line annotations plus inline PR review comments,
+      even when the tests failed. Needs a CLI with `ci report-checks`;
+      older prebuilts warn and skip. Comments need `pull-requests: write`
+      and degrade to annotations without it.
+    required: false
+    default: 'true'
+  report-bxl:
+    description: >-
+      BXL function materializing check reports through the
+      `CheckViolationsInfo` provider. Defaults to the script shipped in
+      this repo's `buckshot` cell; override when the cell lives under
+      another name in a consumer repo.
+    required: false
+    default: 'buckshot//scripts/collect_check_violations.bxl:collect'
+  report-inline-comments:
+    description: >-
+      Post inline PR review comments on the exact lines checks flag
+      (needs `pull-requests: write`; failures warn but never fail the
+      step). Check annotations mark the lines either way.
+    required: false
+    default: 'true'
 
 outputs:
   targets:
@@ -53,6 +77,9 @@ outputs:
   tested:
     description: "'true' when `buck2 test` ran, else 'false' (nothing to test)."
     value: ${{ steps.run.outputs.tested }}
+  violations:
+    description: Number of check violations the reporter found (empty when reporting was skipped or produced no output).
+    value: ${{ steps.run.outputs.violations }}
 
 runs:
   using: composite
@@ -187,6 +214,12 @@ runs:
     - name: run buck2 test
       id: run
       shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPOSITORY: ${{ github.repository }}
+        GH_EVENT_NAME: ${{ github.event_name }}
+        GH_PR_NUMBER: ${{ github.event.number }}
+        GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         # shellcheck disable=SC2086
         to_test=()
@@ -207,13 +240,38 @@ runs:
           } >> "$GITHUB_OUTPUT"
           echo "count=0" >> "$GITHUB_OUTPUT"
           echo "tested=false" >> "$GITHUB_OUTPUT"
-        else
-          "${{ inputs.buck2 }}" test ${{ inputs.test-args }} "${to_test[@]}"
-          {
-            echo 'targets<<EOF'
-            printf '%s\n' "${to_test[@]}"
-            echo 'EOF'
-          } >> "$GITHUB_OUTPUT"
-          echo "count=${#to_test[@]}" >> "$GITHUB_OUTPUT"
-          echo "tested=true" >> "$GITHUB_OUTPUT"
+          echo "violations=0" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
+        # The test status governs the step; the reporter below always
+        # runs afterwards (even on failure) and never changes it.
+        test_status=0
+        "${{ inputs.buck2 }}" test ${{ inputs.test-args }} "${to_test[@]}" || test_status=$?
+        {
+          echo 'targets<<EOF'
+          printf '%s\n' "${to_test[@]}"
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
+        echo "count=${#to_test[@]}" >> "$GITHUB_OUTPUT"
+        echo "tested=true" >> "$GITHUB_OUTPUT"
+        # Report `*-check` violations (rustfmt/clippy, later ruff/...) as
+        # exact-line annotations plus inline PR comments: the same
+        # information as a failing check test, but on the exact lines.
+        # Best-effort — an old prebuilt CLI without `ci report-checks`,
+        # or a BXL failure (e.g. a compile error meant no reports were
+        # produced), warns here while the test status above stands.
+        if [ '${{ inputs.report-checks }}' = 'true' ]; then
+          # The tested commit on PR events is the PR head (the default
+          # merge-commit checkout is not part of the PR, so review
+          # comments must name the head SHA, not `github.sha`).
+          export GH_HEAD_SHA='${{ github.event.pull_request.head.sha }}'
+          [ -z "$GH_HEAD_SHA" ] && export GH_HEAD_SHA='${{ github.sha }}'
+          "${{ inputs.buck2 }}" run '${{ inputs.buckshot-target }}' -- \
+            ci report-checks --output github \
+            --inline-comments '${{ inputs.report-inline-comments }}' \
+            --buck2 '${{ inputs.buck2 }}' \
+            --bxl '${{ inputs.report-bxl }}' \
+            --github-output "$GITHUB_OUTPUT" \
+            -- "${to_test[@]}" || echo "warning: check reporter failed; test status ($test_status) stands" >&2
+        fi
+        exit $test_status

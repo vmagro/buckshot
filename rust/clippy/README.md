@@ -3,6 +3,14 @@
 Local runs go through the CLI, CI through the action below — both wrap
 the same [`rust_clippy.bxl`](./rust_clippy.bxl) query.
 
+> The generic post-test reporter (`buckshot ci report-checks`, wired
+> into `actions/buck-test`) covers clippy *and* rustfmt for every
+> `*-check` target through the shared `CheckViolationsInfo` provider
+> (see `scripts/check_violations.bzl`) — that is the path CI annotations
+> and PR review comments come from. This page documents the older
+> rust-only deep path: same diagnostics, scoped to one language, without
+> needing a `*-check` target.
+
 ```sh
 # check some targets, errors print inline and fail the command
 buckshot rust clippy tests//rust/... buckshot//buckshot:buckshot

@@ -25,12 +25,16 @@
 //! themselves go to stderr for log visibility; only target labels go to
 //! stdout.
 
+mod report_checks;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
 
 use anyhow::Context;
 use clap::Args;
+pub use report_checks::ReportChecksArgs;
+pub use report_checks::report_checks;
 
 /// Which source-control tool provides the changed-file list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]

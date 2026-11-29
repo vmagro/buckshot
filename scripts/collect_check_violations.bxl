@@ -1,0 +1,61 @@
+"""Structured check reports for a mixed list of targets.
+
+Takes target labels or patterns (e.g. the change-affected set, which
+mixes languages), keeps the ones publishing `CheckViolationsInfo`
+(any language's `*-check` rule — rust, and later python, ...),
+materializes each report's structured tool output, and prints one
+`<label> <tool> <format> <path>` line per report, so the caller can
+normalize every format into violations:
+
+```sh
+buck2 bxl buckshot//scripts/collect_check_violations.bxl:collect -- \
+    --targets tests//rust/... tests//python/...
+```
+
+Each `output` is the tool-native structured artifact the rule produced
+(`clippy-json`, `rustfmt-json`, ... — see
+`check_violations.bzl` for the contract), never test logs. Targets
+without the provider carry no check reports and are skipped, so a
+mixed change-affected set feeds in directly; targets incompatible
+with the default platform are skipped too, like `buck2 build
+--skip-incompatible-targets`.
+
+Run through `buckshot ci report-checks` (which materializes the files
+here, then annotates and comments), rather than by hand.
+"""
+
+load(":check_violations.bzl", "CheckViolationsInfo")
+
+def _collect_impl(ctx):
+    targets = ctx.cli_args.targets
+    if not targets:
+        return
+    seen = {}
+    for node in ctx.configured_targets(targets):
+        if node == None:
+            # Incompatible with the default platform: skip, like
+            # `buck2 build --skip-incompatible-targets`.
+            continue
+        result = ctx.analysis(node)
+        if result == None:
+            # Unanalyzable with the default platform: skip as well.
+            continue
+        providers = result.providers()
+        info = providers.get(CheckViolationsInfo)
+        if info == None:
+            # No check reports on this target (not a `*-check` rule):
+            # skip, so mixed-language lists feed in directly.
+            continue
+        label = str(node.label)
+        if label in seen:
+            continue
+        seen[label] = True
+        for report in info.reports:
+            ctx.output.print(label, report.tool, report.format, ctx.output.ensure(report.output))
+
+collect = bxl.main(
+    cli_args = {
+        "targets": cli_args.list(cli_args.string()),
+    },
+    impl = _collect_impl,
+)
