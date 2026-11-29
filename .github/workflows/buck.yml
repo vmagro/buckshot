@@ -12,7 +12,40 @@ on:
         type: string
 
 jobs:
+  # A push to a PR branch fires both `push` and `pull_request`
+  # (synchronize) runs on the same commit. The PR run covers it, so
+  # the push run skips here instead of building everything twice.
+  # Pushes with no open PR (main, branches without one, manual runs)
+  # are unaffected. Fail-open: an API hiccup runs the duplicate
+  # rather than skipping the only run.
+  dedupe:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ '${{ github.event_name }}' != 'push' ]; then
+            echo 'skip=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          open_prs=$(gh api 'repos/${{ github.repository }}/commits/${{ github.sha }}/pulls' \
+            --jq '[.[] | select(.state == "open")] | length' || true)
+          case "$open_prs" in
+            ''|*[!0-9]*) open_prs=0 ;;
+          esac
+          if [ "$open_prs" -gt 0 ]; then
+            echo "push ${{ github.sha }} is covered by $open_prs open PR(s); skipping this run"
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'skip=false' >> "$GITHUB_OUTPUT"
+          fi
+
   buck:
+    needs: [dedupe]
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -56,6 +89,8 @@ jobs:
         fi
 
   format:
+    needs: [dedupe]
+    if: needs.dedupe.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
