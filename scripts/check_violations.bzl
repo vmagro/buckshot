@@ -50,11 +50,13 @@ CheckViolationsInfo = provider(fields = ["reports"])
 # {
 #   "tool": "clippy",
 #   "rule": "clippy::approx_constant",
+#   "url": "https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#approx_constant",
 #   "message": "approximate value of `f{32, 64}::consts::PI` found",
 #   "path": "buckshot/src/main.rs",
 #   "line": 107, "end_line": 107,
 #   "col": 13, "end_col": 17,
 #   "suggestion": "std::f64::consts::PI",
+#   "suggestion_whole_lines": false,
 #   "explanation": ["consider using the constant directly"],
 #   "target": "buckshot//buckshot:buckshot-check"
 # }
@@ -62,6 +64,9 @@ CheckViolationsInfo = provider(fields = ["reports"])
 #
 # * `tool`/`rule` identify the linter and the lint (`rustfmt` for both
 #   when rustfmt is the tool).
+# * `url` is the lint's documentation page when the tool names one,
+#   else null — the review comment's "details" link lands here, and on
+#   the CI run otherwise.
 # * `message` is the human-readable diagnostic; `explanation` carries
 #   the tool's notes (clippy's `note`/`help` children, ...), possibly
 #   empty.
@@ -70,5 +75,8 @@ CheckViolationsInfo = provider(fields = ["reports"])
 #   a line reference). `col`/`end_col` are 1-based (`0` when the tool
 #   reports lines only, like rustfmt).
 # * `suggestion` is the tool's machine-applicable replacement text
-#   when it has one, else null.
+#   when it has one, else null. `suggestion_whole_lines` tells whether
+#   it exactly replaces the violation's line range (verified against
+#   the file for byte ranges, structural for line ranges): only then
+#   does the review comment render an apply button.
 # * `target` is the `*-check` label the violation was collected from.

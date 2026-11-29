@@ -47,7 +47,7 @@ set -euo pipefail
 RUSTFMT="$1"; shift
 EDITION="$1"; shift
 CLIPPY_TXT="$1"; shift
-"$RUSTFMT" --check --edition "$EDITION" "$@"
+"$RUSTFMT" --check --config skip_children=true --edition "$EDITION" "$@"
 if [ -n "$CLIPPY_TXT" ] && [ -s "$CLIPPY_TXT" ]; then
     echo "clippy reported issues:" >&2
     cat "$CLIPPY_TXT" >&2
@@ -63,13 +63,19 @@ fi
 # swallows the status and always produces the artifact. The *test*
 # above is what gates; this artifact is for analysis (BXL + reporter)
 # and must exist whether or not the sources are clean.
+#
+# `skip_children` keeps rustfmt from descending into `mod` files: every
+# source is passed explicitly, so descent would only re-process files
+# reachable several ways and emit one report entry per visit (tripling
+# violations for shared modules). The check and fix invocations below
+# pass the same flag for a consistent file set.
 _RUSTFMT_JSON_SH = """\
 #!/usr/bin/env bash
 set -u
 RUSTFMT="$1"; shift
 OUT="$1"; shift
 EDITION="$1"; shift
-"$RUSTFMT" --edition "$EDITION" --emit json "$@" > "$OUT" || true
+"$RUSTFMT" --config skip_children=true --edition "$EDITION" --emit json "$@" > "$OUT" || true
 """
 
 def is_rust_src(src):
@@ -120,7 +126,7 @@ def _rust_check_impl(ctx):
     for src in ctx.attrs.check_srcs:
         rustfmt_check_cmd.add(src)
 
-    rustfmt_fix_cmd = cmd_args(rustfmt, "--edition", ctx.attrs.edition)
+    rustfmt_fix_cmd = cmd_args(rustfmt, "--config", "skip_children=true", "--edition", ctx.attrs.edition)
     for src in ctx.attrs.check_srcs:
         rustfmt_fix_cmd.add(src)
 

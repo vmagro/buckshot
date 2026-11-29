@@ -105,6 +105,10 @@ enum Output {
 struct Violation {
     tool: String,
     rule: String,
+    /// Where "view details" should land: the lint's documentation page
+    /// when the tool names one (clippy's "for further information"
+    /// note), else nothing — the comment then links the CI run.
+    url: Option<String>,
     message: String,
     path: String,
     line: usize,
@@ -112,6 +116,12 @@ struct Violation {
     col: usize,
     end_col: usize,
     suggestion: Option<String>,
+    /// Whether the suggestion text exactly replaces the violation's
+    /// line range: only then does the comment render GitHub's apply
+    /// button (a partial-line replacement would delete the rest of
+    /// those lines). Verified against the file for clippy's byte
+    /// ranges; structural for rustfmt's line ranges.
+    suggestion_whole_lines: bool,
     explanation: Vec<String>,
     target: String,
 }
@@ -336,6 +346,10 @@ struct ClippySpan {
     #[serde(default)]
     file_name: String,
     #[serde(default)]
+    byte_start: usize,
+    #[serde(default)]
+    byte_end: usize,
+    #[serde(default)]
     line_start: usize,
     #[serde(default)]
     line_end: usize,
@@ -401,31 +415,87 @@ fn clippy_violation(root: &Path, diagnostic: &Diagnostic, target: &str) -> Optio
         .as_ref()
         .and_then(|code| code.code.as_deref())
         .unwrap_or("clippy");
+    let path = normalize_path(root, &span.file_name);
+    let (url, explanation) = clippy_url_and_explanation(diagnostic);
+    let (suggestion, suggestion_whole_lines, line, end_line, col, end_col) =
+        clippy_suggestion(root, &path, span, diagnostic);
     Some(Violation {
         tool: "clippy".to_string(),
         rule: code.to_string(),
+        url,
         message: diagnostic.message.clone(),
-        path: normalize_path(root, &span.file_name),
-        line: span.line_start,
-        end_line: span.line_end.max(span.line_start),
-        col: span.column_start,
-        end_col: span.column_end,
-        suggestion: clippy_suggestion(diagnostic),
-        explanation: diagnostic
-            .children
-            .iter()
-            .map(|child| child.message.clone())
-            .filter(|message| !message.is_empty())
-            .collect(),
+        path,
+        line,
+        end_line,
+        col,
+        end_col,
+        suggestion,
+        suggestion_whole_lines,
+        explanation,
         target: target.to_string(),
     })
 }
 
-/// The first machine-applicable suggestion in the diagnostic or its
-/// children; suggestions inside macro expansions never apply cleanly
-/// and are skipped.
-fn clippy_suggestion(diagnostic: &Diagnostic) -> Option<String> {
-    diagnostic
+/// The lint's documentation URL plus the explanation: the first
+/// `https://` token in a child message (clippy's "for further
+/// information visit ..." note) becomes the URL, and that message
+/// drops out of the explanation since the comment links it instead.
+fn clippy_url_and_explanation(diagnostic: &Diagnostic) -> (Option<String>, Vec<String>) {
+    let mut url = None;
+    let mut explanation = Vec::new();
+    for child in &diagnostic.children {
+        if child.message.is_empty() {
+            continue;
+        }
+        if url.is_none()
+            && let Some(found) = first_url(&child.message)
+        {
+            url = Some(found);
+            continue;
+        }
+        explanation.push(child.message.clone());
+    }
+    (url, explanation)
+}
+
+/// The first `https://` (or `http://`) token in a message, if any.
+fn first_url(message: &str) -> Option<String> {
+    message.split_whitespace().find_map(|token| {
+        let token = token.trim_end_matches(['.', ',', ';', ')', ']', '"']);
+        if token.starts_with("https://") || token.starts_with("http://") {
+            Some(token.to_string())
+        } else {
+            None
+        }
+    })
+}
+
+/// The suggestion the comment offers, if any: the first
+/// machine-applicable one in the diagnostic or its children.
+/// Suggestions inside macro expansions never apply cleanly and are
+/// skipped, as are ones outside the primary span's file.
+///
+/// A suggestion only becomes an apply button when its byte range
+/// covers whole lines of the file as built — verified by reading the
+/// file (offsets refer to what rustc saw, so a stale file fails
+/// closed back to a plain code fence). Covered lines then replace the
+/// span's line range, so the comment hugs exactly what applying would
+/// rewrite.
+fn clippy_suggestion(
+    root: &Path,
+    path: &str,
+    span: &ClippySpan,
+    diagnostic: &Diagnostic,
+) -> (Option<String>, bool, usize, usize, usize, usize) {
+    let fallback = (
+        None,
+        false,
+        span.line_start,
+        span.line_end.max(span.line_start),
+        span.column_start,
+        span.column_end,
+    );
+    let candidate = diagnostic
         .spans
         .iter()
         .chain(
@@ -434,14 +504,55 @@ fn clippy_suggestion(diagnostic: &Diagnostic) -> Option<String> {
                 .iter()
                 .flat_map(|child| child.spans.iter()),
         )
-        .find_map(|span| {
-            if span.suggestion_applicability.as_deref() != Some("MachineApplicable")
-                || span.expansion.is_some()
-            {
-                return None;
-            }
-            span.suggested_replacement.clone()
-        })
+        .find(|candidate| {
+            candidate.suggestion_applicability.as_deref() == Some("MachineApplicable")
+                && candidate.expansion.is_none()
+                && candidate.suggested_replacement.is_some()
+                && candidate.file_name == span.file_name
+        });
+    let Some(candidate) = candidate else {
+        return fallback;
+    };
+    let replacement = candidate.suggested_replacement.clone();
+    match whole_lines(root, path, candidate.byte_start, candidate.byte_end) {
+        Some((first, last)) => (replacement, true, first, last, 0, 0),
+        None => (
+            replacement,
+            false,
+            fallback.2,
+            fallback.3,
+            fallback.4,
+            fallback.5,
+        ),
+    }
+}
+
+/// The 1-based lines a byte range covers, when it covers whole lines:
+/// the range starts at a line start and runs through a line end (so it
+/// ends right after a newline, or at end of file). Reads the file as
+/// built; anything unreadable, out of bounds, off a character
+/// boundary, or partial-line fails closed (returns None).
+fn whole_lines(root: &Path, path: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    if end <= start {
+        return None;
+    }
+    let content = std::fs::read_to_string(root.join(path)).ok()?;
+    if end > content.len() || !content.is_char_boundary(start) || !content.is_char_boundary(end) {
+        return None;
+    }
+    if start != 0 && !content[..start].ends_with('\n') {
+        return None;
+    }
+    if end != content.len() && !content[..end].ends_with('\n') {
+        return None;
+    }
+    let first = content[..start].matches('\n').count() + 1;
+    let last = content[..end].matches('\n').count()
+        + usize::from(end == content.len() && !content.ends_with('\n'));
+    if last < first {
+        return None;
+    }
+    Some((first, last))
 }
 
 /// One `rustfmt --emit json` report: an array with one entry per file
@@ -502,6 +613,9 @@ fn rustfmt_violation(
     Violation {
         tool: "rustfmt".to_string(),
         rule: "rustfmt".to_string(),
+        // rustfmt names no per-violation docs page; the comment falls
+        // back to linking the CI run.
+        url: None,
         message: format!("file is not formatted according to rustfmt ({range})"),
         path: normalize_path(root, name),
         line: begin,
@@ -509,6 +623,9 @@ fn rustfmt_violation(
         col: 0,
         end_col: 0,
         suggestion: Some(mismatch.expected.clone()),
+        // rustfmt mismatches always span whole lines by construction,
+        // so the suggestion always renders as an apply button.
+        suggestion_whole_lines: true,
         explanation: Vec::new(),
         target: target.to_string(),
     }
@@ -761,7 +878,11 @@ fn comment_body(violation: &Violation, run_url: &str) -> String {
         ));
     }
     body.push_str("\n<sub>Reported by `buckshot ci report-checks`");
-    if !run_url.is_empty() {
+    // "View details" lands on the lint's documentation page when the
+    // tool names one, and on the CI run otherwise.
+    if let Some(url) = &violation.url {
+        body.push_str(&format!(" · [docs]({url})"));
+    } else if !run_url.is_empty() {
         body.push_str(&format!(" · [run]({run_url})"));
     }
     body.push_str("</sub>\n");
@@ -770,27 +891,18 @@ fn comment_body(violation: &Violation, run_url: &str) -> String {
 }
 
 /// The suggestion fence: `suggestion` renders GitHub's apply button,
-/// which replaces exactly the commented lines — so only rustfmt
-/// suggestions covering whole lines qualify (its replacement text
-/// spans exactly the reported range when the line counts match).
-/// Every other suggestion (clippy's byte-range edits, mismatched
-/// rustfmt hunks, future tools) renders as a plain code fence in the
-/// tool's language instead of a button that would corrupt the file.
+/// which replaces exactly the commented lines — so only suggestions
+/// verified to cover whole lines qualify (rustfmt's ranges by
+/// construction, clippy's byte ranges by reading the file). Anything
+/// else renders as a plain code fence in the tool's language instead
+/// of a button that would corrupt the file.
 fn suggestion_fence(violation: &Violation) -> &'static str {
-    if violation.tool != "rustfmt" {
-        return "rust";
-    }
-    let suggestion_lines = violation
-        .suggestion
-        .as_deref()
-        .unwrap_or("")
-        .lines()
-        .count();
-    let covered_lines = violation.end_line.saturating_sub(violation.line) + 1;
-    if suggestion_lines == covered_lines && covered_lines > 0 {
+    if violation.suggestion_whole_lines {
         "suggestion"
-    } else {
+    } else if violation.tool == "rustfmt" || violation.tool == "clippy" {
         "rust"
+    } else {
+        ""
     }
 }
 
@@ -897,6 +1009,7 @@ mod tests {
         Violation {
             tool: tool.to_string(),
             rule: rule.to_string(),
+            url: None,
             message: "msg".to_string(),
             path: path.to_string(),
             line,
@@ -904,6 +1017,7 @@ mod tests {
             col: 0,
             end_col: 0,
             suggestion: None,
+            suggestion_whole_lines: false,
             explanation: Vec::new(),
             target: "t//:c".to_string(),
         }
@@ -1019,17 +1133,19 @@ mod tests {
     }
 
     #[test]
-    fn suggestion_fence_only_for_whole_line_rustfmt() {
+    fn suggestion_fence_needs_verified_whole_lines() {
         let mut v = violation("rustfmt", "rustfmt", "a.rs", 12, 14);
         v.suggestion = Some("fn f() {\n}\n".to_string());
-        // 2 suggestion lines vs 3 covered lines: plain fence.
-        assert_eq!(suggestion_fence(&v), "rust");
-        v.suggestion = Some("fn f() {\n    x();\n}\n".to_string());
+        // rustfmt ranges are whole lines by construction.
+        v.suggestion_whole_lines = true;
         assert_eq!(suggestion_fence(&v), "suggestion");
+        // A partial-line byte-range edit is never a button: applying
+        // it would delete the rest of those lines.
         let mut clippy = violation("clippy", "clippy::x", "a.rs", 3, 3);
         clippy.suggestion = Some("_y".to_string());
-        // Never a button for byte-range edits.
         assert_eq!(suggestion_fence(&clippy), "rust");
+        clippy.suggestion_whole_lines = true;
+        assert_eq!(suggestion_fence(&clippy), "suggestion");
     }
 
     #[test]
@@ -1045,6 +1161,170 @@ mod tests {
         assert!(body.contains("[run](http://run/1)"));
         assert!(body.contains(&comment_marker(&v)));
         assert!(!comment_body(&v, "").contains("[run]("));
+    }
+
+    #[test]
+    fn comment_body_prefers_docs_link_over_run() {
+        let mut v = violation("clippy", "clippy::x", "a.rs", 3, 3);
+        v.message = "boom".to_string();
+        v.url = Some("https://example.com/lint".to_string());
+        let body = comment_body(&v, "http://run/1");
+        assert!(body.contains("[docs](https://example.com/lint)"));
+        assert!(!body.contains("[run]("));
+    }
+
+    #[test]
+    fn clippy_doc_url_moves_visit_note_out_of_explanation() {
+        let diagnostic = Diagnostic {
+            level: "error".to_string(),
+            message: "m".to_string(),
+            code: None,
+            spans: vec![],
+            children: vec![
+                DiagnosticChild {
+                    message: "consider the constant directly".to_string(),
+                    spans: vec![],
+                },
+                DiagnosticChild {
+                    message: "for further information visit https://example.com/lint#x".to_string(),
+                    spans: vec![],
+                },
+                DiagnosticChild {
+                    message: "".to_string(),
+                    spans: vec![],
+                },
+            ],
+        };
+        let (url, explanation) = clippy_url_and_explanation(&diagnostic);
+        assert_eq!(url.as_deref(), Some("https://example.com/lint#x"));
+        assert_eq!(
+            explanation,
+            vec!["consider the constant directly".to_string()]
+        );
+        let no_url = Diagnostic {
+            level: "error".to_string(),
+            message: "m".to_string(),
+            code: None,
+            spans: vec![],
+            children: vec![DiagnosticChild {
+                message: "no link here".to_string(),
+                spans: vec![],
+            }],
+        };
+        assert_eq!(
+            clippy_url_and_explanation(&no_url),
+            (None, vec!["no link here".to_string()])
+        );
+    }
+
+    fn write_temp_file(name: &str, content: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir();
+        let filename = format!("buckshot-report-checks-{name}-{}", std::process::id());
+        std::fs::write(dir.join(&filename), content).unwrap();
+        (dir, filename)
+    }
+
+    #[test]
+    fn whole_lines_covers_line_ranges_and_fails_closed() {
+        let (dir, name) = write_temp_file("lines", "a\nlet y = 1;\nb\n");
+        // The whole second line (bytes 2..13).
+        assert_eq!(whole_lines(&dir, &name, 2, 13), Some((2, 2)));
+        // Lines two through three.
+        assert_eq!(whole_lines(&dir, &name, 2, 15), Some((2, 3)));
+        // Just the `y`: partial line.
+        assert_eq!(whole_lines(&dir, &name, 6, 7), None);
+        // Empty range and out of bounds fail closed.
+        assert_eq!(whole_lines(&dir, &name, 2, 2), None);
+        assert_eq!(whole_lines(&dir, &name, 0, 99), None);
+        // Missing file fails closed.
+        assert_eq!(whole_lines(&dir, "buckshot-no-such-file", 0, 1), None);
+        std::fs::remove_file(dir.join(&name)).unwrap();
+    }
+
+    #[test]
+    fn whole_lines_rejects_mid_character_offsets() {
+        let (dir, name) = write_temp_file("boundary", "a\né\n");
+        assert_eq!(whole_lines(&dir, &name, 2, 5), Some((2, 2)));
+        // Byte 3 lands inside `é`.
+        assert_eq!(whole_lines(&dir, &name, 2, 3), None);
+        std::fs::remove_file(dir.join(&name)).unwrap();
+    }
+
+    fn clippy_span(
+        file: &str,
+        start: usize,
+        end: usize,
+        replacement: Option<&str>,
+        applicability: Option<&str>,
+    ) -> ClippySpan {
+        ClippySpan {
+            file_name: file.to_string(),
+            byte_start: start,
+            byte_end: end,
+            line_start: 2,
+            line_end: 2,
+            column_start: 5,
+            column_end: 6,
+            is_primary: true,
+            suggested_replacement: replacement.map(str::to_string),
+            suggestion_applicability: applicability.map(str::to_string),
+            expansion: None,
+        }
+    }
+
+    #[test]
+    fn clippy_whole_line_suggestion_adjusts_range() {
+        let (dir, name) = write_temp_file("clippy-whole", "a\nlet y = 1;\nb\n");
+        let diagnostic = |span| Diagnostic {
+            level: "error".to_string(),
+            message: "unused".to_string(),
+            code: None,
+            spans: vec![span],
+            children: vec![],
+        };
+        // Whole-line replacement: the comment hugs the covered lines
+        // and renders an apply button.
+        let whole = clippy_violation(
+            &dir,
+            &diagnostic(clippy_span(
+                &name,
+                2,
+                13,
+                Some("let _y = 1;\n"),
+                Some("MachineApplicable"),
+            )),
+            "t//:c",
+        )
+        .unwrap();
+        assert_eq!(whole.suggestion.as_deref(), Some("let _y = 1;\n"));
+        assert!(whole.suggestion_whole_lines);
+        assert_eq!((whole.line, whole.end_line), (2, 2));
+        // Partial-line replacement: the suggestion stays a plain fence
+        // on the span's own range.
+        let partial = clippy_violation(
+            &dir,
+            &diagnostic(clippy_span(
+                &name,
+                6,
+                7,
+                Some("_y"),
+                Some("MachineApplicable"),
+            )),
+            "t//:c",
+        )
+        .unwrap();
+        assert!(!partial.suggestion_whole_lines);
+        assert_eq!((partial.line, partial.end_line), (2, 2));
+        assert_eq!((partial.col, partial.end_col), (5, 6));
+        // MaybeIncorrect never applies.
+        let maybe = clippy_violation(
+            &dir,
+            &diagnostic(clippy_span(&name, 2, 13, Some("x"), Some("MaybeIncorrect"))),
+            "t//:c",
+        )
+        .unwrap();
+        assert_eq!(maybe.suggestion, None);
+        std::fs::remove_file(dir.join(&name)).unwrap();
     }
 
     #[test]
