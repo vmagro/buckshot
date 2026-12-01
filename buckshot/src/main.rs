@@ -108,6 +108,8 @@ enum PythonCommand {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let x = 3.14;
+    let y = 1_f64 / x;
     let cli = Cli::parse();
     match cli.command {
         Command::Update(args) => update::run(args).await,
