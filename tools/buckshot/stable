@@ -4,86 +4,86 @@
   "name": "buckshot",
   "platforms": {
     "linux-aarch64": {
-      "size": 21405976,
+      "size": 21574032,
       "hash": "blake3",
-      "digest": "9f7ef4fbebe8efffac61260a69d10ffe1bdc160f09b9c7aac157b2bab94e04df",
+      "digest": "3724429d9685750c5eb8615c5f9e2fa94a963e5ec65d3011a23ba447e0e796cf",
       "path": "buckshot",
       "providers": [
         {
-          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.7/buckshot-linux-aarch64"
+          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.8/buckshot-linux-aarch64"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/vmagro/buckshot",
-          "tag": "v0.1.7",
+          "tag": "v0.1.8",
           "name": "buckshot-linux-aarch64"
         }
       ]
     },
     "linux-x86_64": {
-      "size": 21269568,
+      "size": 21418408,
       "hash": "blake3",
-      "digest": "036343488b55919f2c2a3e60b58c0a9cec8246167e0d235dcf7c3edcacbc9c32",
+      "digest": "713977a4c3a2c0cfa72bb17292eaf7ddb67bbcbf45783f07660c1335e1e71058",
       "path": "buckshot",
       "providers": [
         {
-          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.7/buckshot-linux-x86_64"
+          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.8/buckshot-linux-x86_64"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/vmagro/buckshot",
-          "tag": "v0.1.7",
+          "tag": "v0.1.8",
           "name": "buckshot-linux-x86_64"
         }
       ]
     },
     "macos-aarch64": {
-      "size": 14388200,
+      "size": 14546072,
       "hash": "blake3",
-      "digest": "1e565d08b11270f79d1a158d7f7bb565adb15463fd7617f853b9cdfa36c3ca8f",
+      "digest": "956cd45c012aabd4e54137d22d62c3f7136c08ee5171934824109b6e09275a13",
       "path": "buckshot",
       "providers": [
         {
-          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.7/buckshot-macos-aarch64"
+          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.8/buckshot-macos-aarch64"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/vmagro/buckshot",
-          "tag": "v0.1.7",
+          "tag": "v0.1.8",
           "name": "buckshot-macos-aarch64"
         }
       ]
     },
     "windows-aarch64": {
-      "size": 17534976,
+      "size": 17620992,
       "hash": "blake3",
-      "digest": "636c65eafc2f754069947b9be366be28f906d856c57089afeef982927e94fb8b",
+      "digest": "837f4ccabac11d7bfe9b608bc1a8489c2e568da28e1c2172e8688defdb4b609a",
       "path": "buckshot.exe",
       "providers": [
         {
-          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.7/buckshot-windows-aarch64.exe"
+          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.8/buckshot-windows-aarch64.exe"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/vmagro/buckshot",
-          "tag": "v0.1.7",
+          "tag": "v0.1.8",
           "name": "buckshot-windows-aarch64.exe"
         }
       ]
     },
     "windows-x86_64": {
-      "size": 18417152,
+      "size": 18516480,
       "hash": "blake3",
-      "digest": "97a12613e91b991b7b5ca8576fa16b5ebfc74b6f2a4ac179f0f0a421263069fb",
+      "digest": "113301d57369c1a1987d89cc3a2d1ad30cf0e3e1dd60acd5e7a822349d1b5fec",
       "path": "buckshot.exe",
       "providers": [
         {
-          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.7/buckshot-windows-x86_64.exe"
+          "url": "https://github.com/vmagro/buckshot/releases/download/v0.1.8/buckshot-windows-x86_64.exe"
         },
         {
           "type": "github-release",
           "repo": "https://github.com/vmagro/buckshot",
-          "tag": "v0.1.7",
+          "tag": "v0.1.8",
           "name": "buckshot-windows-x86_64.exe"
         }
       ]
