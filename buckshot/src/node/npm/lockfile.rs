@@ -61,14 +61,14 @@ fn normalize_bin(field: Option<BinField>, package_name: &str) -> BTreeMap<String
 /// constraint to map to, so packages restricted to one of those are
 /// dropped entirely rather than guessed at.
 ///
-/// Values the prelude doesn't keep a standalone target for (`netbsd`)
-/// use the constraint setting's `[value]` alias form instead.
+/// Values the prelude doesn't keep a standalone target for (`freebsd`,
+/// `netbsd`) use the constraint setting's `[value]` alias form instead.
 fn map_os(npm_os: &str) -> Option<&'static str> {
     Some(match npm_os {
         "darwin" => "prelude//os/constraints:macos",
         "linux" => "prelude//os/constraints:linux",
         "win32" => "prelude//os/constraints:windows",
-        "freebsd" => "prelude//os/constraints:freebsd",
+        "freebsd" => "prelude//os/constraints:os[freebsd]",
         "netbsd" => "prelude//os/constraints:os[netbsd]",
         "android" => "prelude//os/constraints:android",
         _ => return None,
