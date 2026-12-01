@@ -12,9 +12,8 @@ so CI can annotate the exact lines instead of dumping test logs:
   `<label> <tool> <format> <path>` line per report;
 * `buckshot ci report-checks` reads the lines, normalizes every format
   into the standard violation schema below, and reports it — GitHub
-  `file,line` annotations plus inline PR review comments carrying the
-  explanation and the suggested fix, or JSONL for other consumers
-  (e.g. editor integrations).
+  `file,line` annotations carrying the full report as text, or JSONL
+  for other consumers (e.g. editor integrations).
 
 Adding a language means producing its tool's structured output from a
 buck action, adding one `struct(tool, format, output)` entry here, and
@@ -44,7 +43,7 @@ CheckViolationsInfo = provider(fields = ["reports"])
 
 # The standard violation schema the reporter normalizes every `format`
 # into (one JSON object per line with `ci report-checks --output json`,
-# one annotation + at most one inline comment with `--output github`):
+# one check annotation per violation with `--output github`):
 #
 # ```json
 # {
@@ -56,7 +55,6 @@ CheckViolationsInfo = provider(fields = ["reports"])
 #   "line": 107, "end_line": 107,
 #   "col": 13, "end_col": 17,
 #   "suggestion": "std::f64::consts::PI",
-#   "suggestion_whole_lines": false,
 #   "explanation": ["consider using the constant directly"],
 #   "target": "buckshot//buckshot:buckshot-check"
 # }
@@ -65,8 +63,7 @@ CheckViolationsInfo = provider(fields = ["reports"])
 # * `tool`/`rule` identify the linter and the lint (`rustfmt` for both
 #   when rustfmt is the tool).
 # * `url` is the lint's documentation page when the tool names one,
-#   else null — the review comment's "details" link lands here, and on
-#   the CI run otherwise.
+#   else null — reported as a `docs:` line in the annotation.
 # * `message` is the human-readable diagnostic; `explanation` carries
 #   the tool's notes (clippy's `note`/`help` children, ...), possibly
 #   empty.
@@ -75,8 +72,6 @@ CheckViolationsInfo = provider(fields = ["reports"])
 #   a line reference). `col`/`end_col` are 1-based (`0` when the tool
 #   reports lines only, like rustfmt).
 # * `suggestion` is the tool's machine-applicable replacement text
-#   when it has one, else null. `suggestion_whole_lines` tells whether
-#   it exactly replaces the violation's line range (verified against
-#   the file for byte ranges, structural for line ranges): only then
-#   does the review comment render an apply button.
+#   when it has one, else null — surfaced in local and JSON output,
+#   not in annotations (plain text has nowhere to apply it to).
 # * `target` is the `*-check` label the violation was collected from.

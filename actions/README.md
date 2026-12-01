@@ -153,14 +153,11 @@ idiom, since action inputs are strings):
   name, or point at `buckshot//buckshot:buckshot` to build from source).
 - `extra-args` — appended to `buckshot ci changed-targets`.
 - `report-checks` — after testing (even on failure), report `*-check`
-  violations as exact-line annotations plus inline PR comments (default
-  `'true'`; `'false'` disables). Needs a CLI release containing
-  `ci report-checks` — older prebuilts warn and skip.
+  violations as exact-line check annotations (default `'true'`;
+  `'false'` disables).
 - `report-bxl` — BXL function materializing check reports (default the
   `collect_check_violations` script; override when the cell has another
   name).
-- `report-inline-comments` — post inline PR review comments (default
-  `'true'`).
 
 Outputs: `targets` (tested labels and patterns), `count`, `tested`
 (`'false'` when nothing ran), `violations` (check violations found;
@@ -172,16 +169,11 @@ its linters' structured outputs through `CheckViolationsInfo` (see
 `scripts/check_violations.bzl`), the `collect_check_violations` BXL
 materializes them, and the reporter normalizes every format into
 violations with exact `file,line` references. Every violation prints as
-a check annotation (rendered inline in PR diffs and on push commit
-pages alike — no API access needed), and, when a PR context is available,
-as an inline review comment on the PR head commit carrying the tool's
-explanation and suggested fix (rustfmt hunks render with GitHub's
-apply button when they cover whole lines; partial-line suggestions
-render as plain code fences). Commenting is best-effort: it needs the
-`gh` CLI and `pull-requests: write`, warns without them (forks with
-read-only tokens, lines outside the diff), and never fails the step —
-the test status governs. Reporting never changes the step outcome
-either: a violations report on a passing run is informational, and a
+a check annotation — the red-X beacon in the diff — carrying the
+diagnostic, the tool's explanation, and a docs link as plain text. This
+needs no API access and no extra permissions, so it works the same on
+forks, pushes, and local runs. Reporting never changes the step
+outcome: a violations report on a passing run is informational, and a
 reporter infrastructure failure only warns.
 
 Combinations: `always-patterns` alone tests those patterns plus every

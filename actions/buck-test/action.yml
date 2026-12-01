@@ -45,10 +45,9 @@ inputs:
   report-checks:
     description: >-
       After testing, report `*-check` violations (rustfmt/clippy, later
-      ruff/...) as exact-line annotations plus inline PR review comments,
-      even when the tests failed. Needs a CLI with `ci report-checks`;
-      older prebuilts warn and skip. Comments need `pull-requests: write`
-      and degrade to annotations without it.
+      ruff/...) as exact-line check annotations carrying the full
+      report as text, even when the tests failed. Needs no API access
+      and no extra permissions.
     required: false
     default: 'true'
   report-bxl:
@@ -59,13 +58,6 @@ inputs:
       another name in a consumer repo.
     required: false
     default: 'buckshot//scripts/collect_check_violations.bxl:collect'
-  report-inline-comments:
-    description: >-
-      Post inline PR review comments on the exact lines checks flag
-      (needs `pull-requests: write`; failures warn but never fail the
-      step). Check annotations mark the lines either way.
-    required: false
-    default: 'true'
 
 outputs:
   targets:
@@ -214,12 +206,6 @@ runs:
     - name: run buck2 test
       id: run
       shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPOSITORY: ${{ github.repository }}
-        GH_EVENT_NAME: ${{ github.event_name }}
-        GH_PR_NUMBER: ${{ github.event.number }}
-        GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         # shellcheck disable=SC2086
         to_test=()
@@ -255,20 +241,13 @@ runs:
         echo "count=${#to_test[@]}" >> "$GITHUB_OUTPUT"
         echo "tested=true" >> "$GITHUB_OUTPUT"
         # Report `*-check` violations (rustfmt/clippy, later ruff/...) as
-        # exact-line annotations plus inline PR comments: the same
-        # information as a failing check test, but on the exact lines.
-        # Best-effort — an old prebuilt CLI without `ci report-checks`,
-        # or a BXL failure (e.g. a compile error meant no reports were
-        # produced), warns here while the test status above stands.
+        # exact-line annotations: the same information as a failing
+        # check test, but on the exact lines. Best-effort — a BXL
+        # failure (e.g. a compile error meant no reports were produced)
+        # warns here while the test status above stands.
         if [ '${{ inputs.report-checks }}' = 'true' ]; then
-          # The tested commit on PR events is the PR head (the default
-          # merge-commit checkout is not part of the PR, so review
-          # comments must name the head SHA, not `github.sha`).
-          export GH_HEAD_SHA='${{ github.event.pull_request.head.sha }}'
-          [ -z "$GH_HEAD_SHA" ] && export GH_HEAD_SHA='${{ github.sha }}'
           "${{ inputs.buck2 }}" run '${{ inputs.buckshot-target }}' -- \
             ci report-checks --output github \
-            --inline-comments '${{ inputs.report-inline-comments }}' \
             --buck2 '${{ inputs.buck2 }}' \
             --bxl '${{ inputs.report-bxl }}' \
             --github-output "$GITHUB_OUTPUT" \

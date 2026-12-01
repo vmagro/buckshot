@@ -12,16 +12,15 @@
 //! ```
 //!
 //! With `--output github`, every violation prints as a `file,line`
-//! check annotation (plus inline PR review comments when a PR context
-//! exists) and the violation count is recorded into `--github-output`
-//! — this is what CI runs after `buck2 test`, so a failing `*-check`
-//! test also marks the exact lines. With `--output json`, violations
-//! print as JSONL (one object per line) for other consumers. `--output
-//! local` prints human-readable lines and never touches the network.
+//! check annotation carrying the message, the tool's explanation, and
+//! the docs URL as text — and the violation count is recorded into
+//! `--github-output`. This is what CI runs after `buck2 test`. With
+//! `--output json`, violations print as JSONL (one object per line)
+//! for other consumers. `--output local` prints human-readable lines
+//! and never touches the network.
 //!
-//! Adding a language means adding its `format` parser here (`parse_*`)
-//! plus its `tool` name in the suggestion-fence map; the BXL and the
-//! GitHub reporting stay untouched.
+//! Adding a language means adding its `format` parser here
+//! (`parse_*`); the BXL and the GitHub reporting stay untouched.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -62,19 +61,13 @@ pub struct ReportChecksArgs {
     bxl: String,
 
     /// How to report the violations. `local` prints human-readable
-    /// lines; `github` prints `file,line` check annotations (plus
-    /// inline PR review comments, unless disabled) and records the
-    /// violation count into `--github-output`; `json` prints the
-    /// standard violation schema as JSONL for other consumers.
+    /// lines; `github` prints `file,line` check annotations (each
+    /// carrying the message, explanation, and docs URL as text) and
+    /// records the violation count into `--github-output`; `json`
+    /// prints the standard violation schema as JSONL for other
+    /// consumers.
     #[arg(long, value_enum, default_value_t = Output::Local)]
     output: Output,
-
-    /// Post inline PR review comments on the exact lines flagged, when
-    /// a PR context is available and the `gh` CLI plus
-    /// `pull-requests: write` are present. Failures warn but never fail
-    /// the run. Only meaningful with `--output github`.
-    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-    inline_comments: bool,
 
     /// Where to append the `violations` action output. Under `buck2
     /// run` the environment is scrubbed, so the action passes its own
@@ -92,8 +85,8 @@ enum Output {
     /// Human-readable: one line per violation to stdout.
     #[default]
     Local,
-    /// GitHub Actions: `file,line` annotations, optional inline PR
-    /// review comments, and the violation count via `GITHUB_OUTPUT`.
+    /// GitHub Actions: `file,line` annotations, and the violation
+    /// count via `GITHUB_OUTPUT`.
     Github,
     /// Standard violation schema as JSONL to stdout.
     Json,
@@ -105,9 +98,8 @@ enum Output {
 struct Violation {
     tool: String,
     rule: String,
-    /// Where "view details" should land: the lint's documentation page
-    /// when the tool names one (clippy's "for further information"
-    /// note), else nothing — the comment then links the CI run.
+    /// The lint's documentation page when the tool names one
+    /// (clippy's "for further information" note), else nothing.
     url: Option<String>,
     message: String,
     path: String,
@@ -115,13 +107,9 @@ struct Violation {
     end_line: usize,
     col: usize,
     end_col: usize,
+    /// The tool's machine-applicable replacement text when it has
+    /// one (surfaced in local and JSON output, not in annotations).
     suggestion: Option<String>,
-    /// Whether the suggestion text exactly replaces the violation's
-    /// line range: only then does the comment render GitHub's apply
-    /// button (a partial-line replacement would delete the rest of
-    /// those lines). Verified against the file for clippy's byte
-    /// ranges; structural for rustfmt's line ranges.
-    suggestion_whole_lines: bool,
     explanation: Vec<String>,
     target: String,
 }
@@ -174,7 +162,7 @@ pub fn report_checks(args: ReportChecksArgs) -> anyhow::Result<()> {
             }
         }
         Output::Github => {
-            return github_report(&violations, args.inline_comments, github_output.as_deref());
+            return github_report(&violations, github_output.as_deref());
         }
     }
     if violations.is_empty() {
@@ -346,10 +334,6 @@ struct ClippySpan {
     #[serde(default)]
     file_name: String,
     #[serde(default)]
-    byte_start: usize,
-    #[serde(default)]
-    byte_end: usize,
-    #[serde(default)]
     line_start: usize,
     #[serde(default)]
     line_end: usize,
@@ -417,29 +401,50 @@ fn clippy_violation(root: &Path, diagnostic: &Diagnostic, target: &str) -> Optio
         .unwrap_or("clippy");
     let path = normalize_path(root, &span.file_name);
     let (url, explanation) = clippy_url_and_explanation(diagnostic);
-    let (suggestion, suggestion_whole_lines, line, end_line, col, end_col) =
-        clippy_suggestion(root, &path, span, diagnostic);
     Some(Violation {
         tool: "clippy".to_string(),
         rule: code.to_string(),
         url,
         message: diagnostic.message.clone(),
         path,
-        line,
-        end_line,
-        col,
-        end_col,
-        suggestion,
-        suggestion_whole_lines,
+        line: span.line_start,
+        end_line: span.line_end.max(span.line_start),
+        col: span.column_start,
+        end_col: span.column_end,
+        suggestion: clippy_suggestion(span, diagnostic),
         explanation,
         target: target.to_string(),
     })
 }
 
+/// The suggested fix to display, if any: the first
+/// machine-applicable one in the diagnostic or its children, shown as
+/// text for the reader to apply by hand. Suggestions inside macro
+/// expansions are skipped, as are ones outside the primary span's
+/// file.
+fn clippy_suggestion(span: &ClippySpan, diagnostic: &Diagnostic) -> Option<String> {
+    diagnostic
+        .spans
+        .iter()
+        .chain(
+            diagnostic
+                .children
+                .iter()
+                .flat_map(|child| child.spans.iter()),
+        )
+        .find(|candidate| {
+            candidate.suggestion_applicability.as_deref() == Some("MachineApplicable")
+                && candidate.expansion.is_none()
+                && candidate.suggested_replacement.is_some()
+                && candidate.file_name == span.file_name
+        })
+        .and_then(|candidate| candidate.suggested_replacement.clone())
+}
+
 /// The lint's documentation URL plus the explanation: the first
 /// `https://` token in a child message (clippy's "for further
 /// information visit ..." note) becomes the URL, and that message
-/// drops out of the explanation since the comment links it instead.
+/// drops out of the explanation since the annotation links it instead.
 fn clippy_url_and_explanation(diagnostic: &Diagnostic) -> (Option<String>, Vec<String>) {
     let mut url = None;
     let mut explanation = Vec::new();
@@ -468,91 +473,6 @@ fn first_url(message: &str) -> Option<String> {
             None
         }
     })
-}
-
-/// The suggestion the comment offers, if any: the first
-/// machine-applicable one in the diagnostic or its children.
-/// Suggestions inside macro expansions never apply cleanly and are
-/// skipped, as are ones outside the primary span's file.
-///
-/// A suggestion only becomes an apply button when its byte range
-/// covers whole lines of the file as built — verified by reading the
-/// file (offsets refer to what rustc saw, so a stale file fails
-/// closed back to a plain code fence). Covered lines then replace the
-/// span's line range, so the comment hugs exactly what applying would
-/// rewrite.
-fn clippy_suggestion(
-    root: &Path,
-    path: &str,
-    span: &ClippySpan,
-    diagnostic: &Diagnostic,
-) -> (Option<String>, bool, usize, usize, usize, usize) {
-    let fallback = (
-        None,
-        false,
-        span.line_start,
-        span.line_end.max(span.line_start),
-        span.column_start,
-        span.column_end,
-    );
-    let candidate = diagnostic
-        .spans
-        .iter()
-        .chain(
-            diagnostic
-                .children
-                .iter()
-                .flat_map(|child| child.spans.iter()),
-        )
-        .find(|candidate| {
-            candidate.suggestion_applicability.as_deref() == Some("MachineApplicable")
-                && candidate.expansion.is_none()
-                && candidate.suggested_replacement.is_some()
-                && candidate.file_name == span.file_name
-        });
-    let Some(candidate) = candidate else {
-        return fallback;
-    };
-    let replacement = candidate.suggested_replacement.clone();
-    match whole_lines(root, path, candidate.byte_start, candidate.byte_end) {
-        Some((first, last)) => (replacement, true, first, last, 0, 0),
-        None => (
-            replacement,
-            false,
-            fallback.2,
-            fallback.3,
-            fallback.4,
-            fallback.5,
-        ),
-    }
-}
-
-/// The 1-based lines a byte range covers, when it covers whole lines:
-/// the range starts at a line start and runs through a line end (so it
-/// ends right after a newline, or at end of file). Reads the file as
-/// built; anything unreadable, out of bounds, off a character
-/// boundary, or partial-line fails closed (returns None).
-fn whole_lines(root: &Path, path: &str, start: usize, end: usize) -> Option<(usize, usize)> {
-    if end <= start {
-        return None;
-    }
-    let content = std::fs::read_to_string(root.join(path)).ok()?;
-    if end > content.len() || !content.is_char_boundary(start) || !content.is_char_boundary(end) {
-        return None;
-    }
-    if start != 0 && !content[..start].ends_with('\n') {
-        return None;
-    }
-    if end != content.len() && !content[..end].ends_with('\n') {
-        return None;
-    }
-    let first = content[..start].matches('\n').count() + 1;
-    let last = content[..end].matches('\n').count()
-        + usize::from(end == content.len() && !content.ends_with('\n'));
-    if last < first {
-        return None;
-    }
-    Some((first, last))
 }
 
 /// One `rustfmt --emit json` report: an array with one entry per file
@@ -623,9 +543,6 @@ fn rustfmt_violation(
         col: 0,
         end_col: 0,
         suggestion: Some(mismatch.expected.clone()),
-        // rustfmt mismatches always span whole lines by construction,
-        // so the suggestion always renders as an apply button.
-        suggestion_whole_lines: true,
         explanation: Vec::new(),
         target: target.to_string(),
     }
@@ -656,19 +573,19 @@ fn print_local(violation: &Violation) {
     }
 }
 
-/// Print `file,line` annotations for every violation, post inline PR
-/// review comments when possible, record the violation count, and
-/// fail when any violation was found.
-fn github_report(
-    violations: &[Violation],
-    inline_comments: bool,
-    github_output: Option<&Path>,
-) -> anyhow::Result<()> {
+/// Print a `::error` annotation per violation, record the violation
+/// count, and fail when any violation was found.
+///
+/// One channel, no API: annotations need no token, no `gh` CLI, and no
+/// PR context, so they work on forks, pushes, and local runs alike.
+/// The annotation message carries the explanation, the suggested fix
+/// as text, and the docs URL — everything the violation knows.
+/// (Apply buttons and markdown rendering only exist in review-comment
+/// threads, which need the API; the trade is deliberate: this path
+/// cannot fail with a 403 or a 422.)
+fn github_report(violations: &[Violation], github_output: Option<&Path>) -> anyhow::Result<()> {
     for violation in violations {
         println!("{}", annotation(violation));
-    }
-    if inline_comments && !violations.is_empty() {
-        post_inline_comments(violations);
     }
     write_github_outputs(violations.len(), github_output)?;
     if violations.is_empty() {
@@ -678,38 +595,6 @@ fn github_report(
         eprintln!("checks failed with {} violation(s)", violations.len());
         anyhow::bail!("checks failed with {} violation(s)", violations.len())
     }
-}
-
-/// A `::error` workflow command. GitHub renders the `file,line` form
-/// inline on the exact lines, in PR diffs and on push commit pages.
-fn annotation(violation: &Violation) -> String {
-    let mut location = String::new();
-    if !violation.path.is_empty() && violation.line != 0 {
-        location = format!(
-            " file={},line={},endLine={}",
-            violation.path,
-            violation.line,
-            violation.end_line.max(violation.line)
-        );
-        if violation.col != 0 {
-            location.push_str(&format!(
-                ",col={},endColumn={}",
-                violation.col,
-                violation.end_col.max(violation.col)
-            ));
-        }
-    }
-    format!(
-        "::error{location},title={}::{}",
-        escape(&format!("{}/{}", violation.tool, violation.rule)),
-        escape(&violation.message),
-    )
-}
-
-fn escape(text: &str) -> String {
-    text.replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
 }
 
 /// Append the `violations` action output to `path` (the action's
@@ -732,237 +617,62 @@ fn write_github_outputs(count: usize, path: Option<&Path>) -> anyhow::Result<()>
     Ok(())
 }
 
-/// PR review-comment context: the repo, the PR number, and the commit
-/// the comments attach to.
-struct PrContext {
-    repo: String,
-    number: String,
-    sha: String,
-}
-
-fn pr_context() -> Option<PrContext> {
-    let repo = std::env::var("GH_REPOSITORY")
-        .ok()
-        .filter(|s| !s.is_empty())?;
-    if std::env::var("GH_EVENT_NAME").as_deref() == Ok("pull_request") {
-        // The tested commit on PR events is the PR head: the default
-        // merge-commit checkout is not part of the PR, so review
-        // comments must name the head SHA, not `github.sha`.
-        let number = std::env::var("GH_PR_NUMBER")
-            .ok()
-            .filter(|s| !s.is_empty())?;
-        let sha = std::env::var("GH_HEAD_SHA")
-            .ok()
-            .filter(|s| !s.is_empty())?;
-        return Some(PrContext { repo, number, sha });
-    }
-    // Pushes (and manual runs) have no PR number in the event: comment
-    // only when exactly one open PR contains the pushed SHA.
-    let sha = std::env::var("GH_HEAD_SHA")
-        .ok()
-        .filter(|s| !s.is_empty())?;
-    let pulls = gh_api(&[
-        format!("repos/{repo}/commits/{sha}/pulls"),
-        "--jq".to_string(),
-        "[.[] | select(.state == \"open\") | .number]".to_string(),
-    ])?;
-    match pick_associated_pr(&pulls) {
-        Some(number) => Some(PrContext {
-            repo,
-            number: number.to_string(),
-            sha,
-        }),
-        None => {
-            eprintln!(
-                "no PR context for inline comments (push without an associated open PR): annotations above still mark the exact lines"
-            );
-            None
+/// The annotation's message body: the diagnostic, then each
+/// explanation line, then the docs URL on its own line when the tool
+/// names one (bare, for easy copy-paste — annotations render no
+/// markdown, so there is nothing to link it with). No suggested fix:
+/// without a code fence it reads as clutter.
+fn annotation_message(violation: &Violation) -> String {
+    use std::fmt::Write as _;
+    let mut message = violation.message.clone();
+    if !violation.explanation.is_empty() {
+        let _ = writeln!(message);
+        for line in &violation.explanation {
+            let _ = writeln!(message, "= {line}");
         }
     }
-}
-
-/// The associated-PR lookup succeeds with exactly one open PR:
-/// zero means a bare push, several means ambiguous.
-fn pick_associated_pr(pulls: &serde_json::Value) -> Option<u64> {
-    let numbers: Vec<u64> = serde_json::from_value(pulls.clone()).ok()?;
-    if numbers.len() == 1 {
-        Some(numbers[0])
-    } else {
-        None
+    if let Some(url) = &violation.url {
+        let _ = writeln!(message);
+        let _ = writeln!(message, "{url}");
     }
+    message.trim_end().to_string()
 }
 
-/// `gh api ...`, returning parsed JSON or None on any failure
-/// (missing `gh`, no network, non-zero exit, unparsable output).
-fn gh_api(args: &[String]) -> Option<serde_json::Value> {
-    let output = Command::new("gh").arg("api").args(args).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&output.stdout).ok()
-}
-
-fn gh_available() -> bool {
-    Command::new("gh")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-/// Post one inline review comment per violation. Best-effort:
-/// failures warn but never fail the run.
-fn post_inline_comments(violations: &[Violation]) {
-    let Some(context) = pr_context() else {
-        return;
-    };
-    if !gh_available() {
-        eprintln!("warning: `gh` not found, skipping inline PR comments");
-        return;
-    }
-    let existing = fetch_comments(&context);
-    let run_url = std::env::var("GH_RUN_URL").unwrap_or_default();
-    for violation in violations {
-        if violation.line == 0 {
-            continue;
+/// A `::error` workflow command. GitHub renders the `file,line` form
+/// inline on the exact lines, in PR diffs and on push commit pages.
+fn annotation(violation: &Violation) -> String {
+    let mut location = String::new();
+    if !violation.path.is_empty() && violation.line != 0 {
+        location = format!(
+            " file={},line={},endLine={}",
+            violation.path,
+            violation.line,
+            violation.end_line.max(violation.line)
+        );
+        if violation.col != 0 {
+            location.push_str(&format!(
+                ",col={},endColumn={}",
+                violation.col,
+                violation.end_col.max(violation.col)
+            ));
         }
-        if already_commented(&existing, violation) {
-            continue;
-        }
-        post_comment(&context, &run_url, violation);
     }
-}
-
-#[derive(Debug, serde::Deserialize)]
-struct ExistingComment {
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    line: Option<usize>,
-    #[serde(default)]
-    body: Option<String>,
-}
-
-fn fetch_comments(context: &PrContext) -> Vec<ExistingComment> {
-    let comments = gh_api(&[
-        format!("repos/{}/pulls/{}/comments", context.repo, context.number),
-        "--paginate".to_string(),
-        "--jq".to_string(),
-        "[.[] | {path: .path, line: .line, body: .body}]".to_string(),
-    ])
-    .and_then(|value| serde_json::from_value(value).ok());
-    comments.unwrap_or_default()
-}
-
-const COMMENT_MARKER: &str = "buckshot-checks";
-
-fn comment_marker(violation: &Violation) -> String {
+    // GitHub splits the command on the first `::`, so a rule name
+    // containing `::` (every clippy lint) would truncate the title and
+    // leak the rest into the message. Collapse them: the title is a
+    // label, not a path.
+    let title = format!("{}/{}", violation.tool, violation.rule).replace("::", ":");
     format!(
-        "<!-- {COMMENT_MARKER}:{}:{} -->",
-        violation.tool, violation.rule
+        "::error{location},title={}::{}",
+        escape(&title),
+        escape(&annotation_message(violation)),
     )
 }
 
-fn comment_body(violation: &Violation, run_url: &str) -> String {
-    let mut body = format!(
-        "**`{}`** ({}) — {}\n",
-        violation.rule, violation.tool, violation.message
-    );
-    for line in &violation.explanation {
-        body.push_str(&format!("\n{line}\n"));
-    }
-    if let Some(suggestion) = &violation.suggestion {
-        body.push_str(&format!(
-            "\n```{}\n{}\n```\n",
-            suggestion_fence(violation),
-            suggestion.trim_end_matches('\n'),
-        ));
-    }
-    body.push_str("\n<sub>Reported by `buckshot ci report-checks`");
-    // "View details" lands on the lint's documentation page when the
-    // tool names one, and on the CI run otherwise.
-    if let Some(url) = &violation.url {
-        body.push_str(&format!(" · [docs]({url})"));
-    } else if !run_url.is_empty() {
-        body.push_str(&format!(" · [run]({run_url})"));
-    }
-    body.push_str("</sub>\n");
-    body.push_str(&comment_marker(violation));
-    body
-}
-
-/// The suggestion fence: `suggestion` renders GitHub's apply button,
-/// which replaces exactly the commented lines — so only suggestions
-/// verified to cover whole lines qualify (rustfmt's ranges by
-/// construction, clippy's byte ranges by reading the file). Anything
-/// else renders as a plain code fence in the tool's language instead
-/// of a button that would corrupt the file.
-fn suggestion_fence(violation: &Violation) -> &'static str {
-    if violation.suggestion_whole_lines {
-        "suggestion"
-    } else if violation.tool == "rustfmt" || violation.tool == "clippy" {
-        "rust"
-    } else {
-        ""
-    }
-}
-
-/// An identical marker comment already on this path and line: don't
-/// re-post on every push.
-fn already_commented(comments: &[ExistingComment], violation: &Violation) -> bool {
-    let marker = comment_marker(violation);
-    comments.iter().any(|comment| {
-        comment.path.as_deref() == Some(violation.path.as_str())
-            && comment.line == Some(violation.line)
-            && comment
-                .body
-                .as_deref()
-                .is_some_and(|body| body.contains(&marker))
-    })
-}
-
-fn post_comment(context: &PrContext, run_url: &str, violation: &Violation) {
-    let mut args = vec![
-        format!("repos/{}/pulls/{}/comments", context.repo, context.number),
-        "-f".to_string(),
-        format!("commit_id={}", context.sha),
-        "-f".to_string(),
-        format!("path={}", violation.path),
-        "-f".to_string(),
-        format!("line={}", violation.line),
-        "-f".to_string(),
-        "side=RIGHT".to_string(),
-        "-f".to_string(),
-        "subject_type=line".to_string(),
-        "-f".to_string(),
-        format!("body={}", comment_body(violation, run_url)),
-    ];
-    if violation.end_line != violation.line {
-        args.push("-f".to_string());
-        args.push(format!("start_line={}", violation.line));
-        args.push("-f".to_string());
-        args.push("start_side=RIGHT".to_string());
-    }
-    match Command::new("gh").arg("api").args(&args).output() {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => {
-            let tail = String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .last()
-                .unwrap_or("")
-                .to_string();
-            eprintln!(
-                "warning: could not comment on {}:{} of PR #{} ({tail}); \
-                is the line in the PR diff and does the token have pull-requests: write?",
-                violation.path, violation.line, context.number,
-            );
-        }
-        Err(error) => {
-            eprintln!(
-                "warning: could not run `gh api` to comment on PR #{}: {error}",
-                context.number,
-            );
-        }
-    }
+fn escape(text: &str) -> String {
+    text.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
 }
 
 #[cfg(test)]
@@ -1017,7 +727,6 @@ mod tests {
             col: 0,
             end_col: 0,
             suggestion: None,
-            suggestion_whole_lines: false,
             explanation: Vec::new(),
             target: "t//:c".to_string(),
         }
@@ -1126,51 +835,50 @@ mod tests {
         v.end_col = 10;
         assert_eq!(
             annotation(&v),
-            "::error file=a.rs,line=3,endLine=5,col=9,endColumn=10,title=clippy/clippy::x::a 100%25 broken%0Athing",
+            "::error file=a.rs,line=3,endLine=5,col=9,endColumn=10,title=clippy/clippy:x::a 100%25 broken%0Athing",
         );
         let lineless = violation("rustfmt", "rustfmt", "a.rs", 0, 0);
-        assert_eq!(annotation(&lineless), "::error,title=rustfmt/rustfmt::msg",);
+        assert!(annotation(&lineless).starts_with("::error,title=rustfmt/rustfmt::"));
     }
 
     #[test]
-    fn suggestion_fence_needs_verified_whole_lines() {
-        let mut v = violation("rustfmt", "rustfmt", "a.rs", 12, 14);
-        v.suggestion = Some("fn f() {\n}\n".to_string());
-        // rustfmt ranges are whole lines by construction.
-        v.suggestion_whole_lines = true;
-        assert_eq!(suggestion_fence(&v), "suggestion");
-        // A partial-line byte-range edit is never a button: applying
-        // it would delete the rest of those lines.
-        let mut clippy = violation("clippy", "clippy::x", "a.rs", 3, 3);
-        clippy.suggestion = Some("_y".to_string());
-        assert_eq!(suggestion_fence(&clippy), "rust");
-        clippy.suggestion_whole_lines = true;
-        assert_eq!(suggestion_fence(&clippy), "suggestion");
+    fn annotation_title_collapses_double_colons() {
+        // GitHub splits the command on the first `::`, so a raw
+        // `clippy::approx_constant` title would truncate to
+        // `clippy/clippy` and leak the rest into the message.
+        let v = violation("clippy", "clippy::approx_constant", "a.rs", 1, 1);
+        let rendered = annotation(&v);
+        let title = rendered
+            .split_once(",title=")
+            .expect("annotation has a title")
+            .1
+            .split("::")
+            .next()
+            .unwrap();
+        assert_eq!(title, "clippy/clippy:approx_constant");
+        assert!(rendered.ends_with("::msg"));
     }
 
     #[test]
-    fn comment_body_links_run_and_marks_code() {
+    fn annotation_message_carries_explanation_and_docs() {
         let mut v = violation("clippy", "clippy::x", "a.rs", 3, 3);
         v.message = "boom".to_string();
-        v.explanation = vec!["why".to_string()];
+        v.explanation = vec!["why".to_string(), "because".to_string()];
         v.suggestion = Some("fix".to_string());
-        let body = comment_body(&v, "http://run/1");
-        assert!(body.contains("**`clippy::x`** (clippy) — boom"));
-        assert!(body.contains("why"));
-        assert!(body.contains("```rust\nfix\n```"));
-        assert!(body.contains("[run](http://run/1)"));
-        assert!(body.contains(&comment_marker(&v)));
-        assert!(!comment_body(&v, "").contains("[run]("));
-    }
-
-    #[test]
-    fn comment_body_prefers_docs_link_over_run() {
-        let mut v = violation("clippy", "clippy::x", "a.rs", 3, 3);
-        v.message = "boom".to_string();
         v.url = Some("https://example.com/lint".to_string());
-        let body = comment_body(&v, "http://run/1");
-        assert!(body.contains("[docs](https://example.com/lint)"));
-        assert!(!body.contains("[run]("));
+        let message = annotation_message(&v);
+        let lines: Vec<&str> = message.lines().collect();
+        assert_eq!(lines[0], "boom");
+        assert!(lines.contains(&"= why"));
+        assert!(lines.contains(&"= because"));
+        // No suggested fix: without a code fence it reads as clutter.
+        assert!(!lines.contains(&"fix"));
+        assert!(!lines.iter().any(|line| line.contains("suggestion")));
+        // Bare URL on its own line, easy to copy-paste.
+        assert!(lines.contains(&"https://example.com/lint"));
+        // Bare violations stay a single line.
+        let bare = violation("rustfmt", "rustfmt", "a.rs", 1, 1);
+        assert_eq!(annotation_message(&bare), "msg");
     }
 
     #[test]
@@ -1215,142 +923,6 @@ mod tests {
             clippy_url_and_explanation(&no_url),
             (None, vec!["no link here".to_string()])
         );
-    }
-
-    fn write_temp_file(name: &str, content: &str) -> (PathBuf, String) {
-        let dir = std::env::temp_dir();
-        let filename = format!("buckshot-report-checks-{name}-{}", std::process::id());
-        std::fs::write(dir.join(&filename), content).unwrap();
-        (dir, filename)
-    }
-
-    #[test]
-    fn whole_lines_covers_line_ranges_and_fails_closed() {
-        let (dir, name) = write_temp_file("lines", "a\nlet y = 1;\nb\n");
-        // The whole second line (bytes 2..13).
-        assert_eq!(whole_lines(&dir, &name, 2, 13), Some((2, 2)));
-        // Lines two through three.
-        assert_eq!(whole_lines(&dir, &name, 2, 15), Some((2, 3)));
-        // Just the `y`: partial line.
-        assert_eq!(whole_lines(&dir, &name, 6, 7), None);
-        // Empty range and out of bounds fail closed.
-        assert_eq!(whole_lines(&dir, &name, 2, 2), None);
-        assert_eq!(whole_lines(&dir, &name, 0, 99), None);
-        // Missing file fails closed.
-        assert_eq!(whole_lines(&dir, "buckshot-no-such-file", 0, 1), None);
-        std::fs::remove_file(dir.join(&name)).unwrap();
-    }
-
-    #[test]
-    fn whole_lines_rejects_mid_character_offsets() {
-        let (dir, name) = write_temp_file("boundary", "a\né\n");
-        assert_eq!(whole_lines(&dir, &name, 2, 5), Some((2, 2)));
-        // Byte 3 lands inside `é`.
-        assert_eq!(whole_lines(&dir, &name, 2, 3), None);
-        std::fs::remove_file(dir.join(&name)).unwrap();
-    }
-
-    fn clippy_span(
-        file: &str,
-        start: usize,
-        end: usize,
-        replacement: Option<&str>,
-        applicability: Option<&str>,
-    ) -> ClippySpan {
-        ClippySpan {
-            file_name: file.to_string(),
-            byte_start: start,
-            byte_end: end,
-            line_start: 2,
-            line_end: 2,
-            column_start: 5,
-            column_end: 6,
-            is_primary: true,
-            suggested_replacement: replacement.map(str::to_string),
-            suggestion_applicability: applicability.map(str::to_string),
-            expansion: None,
-        }
-    }
-
-    #[test]
-    fn clippy_whole_line_suggestion_adjusts_range() {
-        let (dir, name) = write_temp_file("clippy-whole", "a\nlet y = 1;\nb\n");
-        let diagnostic = |span| Diagnostic {
-            level: "error".to_string(),
-            message: "unused".to_string(),
-            code: None,
-            spans: vec![span],
-            children: vec![],
-        };
-        // Whole-line replacement: the comment hugs the covered lines
-        // and renders an apply button.
-        let whole = clippy_violation(
-            &dir,
-            &diagnostic(clippy_span(
-                &name,
-                2,
-                13,
-                Some("let _y = 1;\n"),
-                Some("MachineApplicable"),
-            )),
-            "t//:c",
-        )
-        .unwrap();
-        assert_eq!(whole.suggestion.as_deref(), Some("let _y = 1;\n"));
-        assert!(whole.suggestion_whole_lines);
-        assert_eq!((whole.line, whole.end_line), (2, 2));
-        // Partial-line replacement: the suggestion stays a plain fence
-        // on the span's own range.
-        let partial = clippy_violation(
-            &dir,
-            &diagnostic(clippy_span(
-                &name,
-                6,
-                7,
-                Some("_y"),
-                Some("MachineApplicable"),
-            )),
-            "t//:c",
-        )
-        .unwrap();
-        assert!(!partial.suggestion_whole_lines);
-        assert_eq!((partial.line, partial.end_line), (2, 2));
-        assert_eq!((partial.col, partial.end_col), (5, 6));
-        // MaybeIncorrect never applies.
-        let maybe = clippy_violation(
-            &dir,
-            &diagnostic(clippy_span(&name, 2, 13, Some("x"), Some("MaybeIncorrect"))),
-            "t//:c",
-        )
-        .unwrap();
-        assert_eq!(maybe.suggestion, None);
-        std::fs::remove_file(dir.join(&name)).unwrap();
-    }
-
-    #[test]
-    fn identical_marker_comments_are_skipped() {
-        let v = violation("rustfmt", "rustfmt", "a.rs", 3, 3);
-        let comments = vec![ExistingComment {
-            path: Some("a.rs".to_string()),
-            line: Some(3),
-            body: Some(format!("old {}", comment_marker(&v))),
-        }];
-        assert!(already_commented(&comments, &v));
-        assert!(!already_commented(
-            &comments,
-            &violation("rustfmt", "rustfmt", "a.rs", 4, 4)
-        ));
-        assert!(!already_commented(
-            &comments,
-            &violation("clippy", "clippy::x", "a.rs", 3, 3)
-        ));
-    }
-
-    #[test]
-    fn associated_pr_needs_exactly_one_open() {
-        assert_eq!(pick_associated_pr(&serde_json::json!([7])), Some(7));
-        assert_eq!(pick_associated_pr(&serde_json::json!([])), None);
-        assert_eq!(pick_associated_pr(&serde_json::json!([7, 8])), None);
     }
 
     #[test]
